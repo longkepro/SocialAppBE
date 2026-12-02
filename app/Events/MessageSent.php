@@ -26,7 +26,7 @@ class MessageSent implements ShouldBroadcast
      *
      * @return void
      */
-    public function __construct($SenderId, $SenderName, $RecieverId, $MessageText, $MessageId, $imageUrl = null, $createAt)
+    public function __construct($SenderId, $SenderName, $RecieverId, $MessageText, $MessageId, $imageUrl = null, $createAt = null)
     {
         $this->SenderId = $SenderId;
         $this->SenderName = $SenderName;

@@ -1,6 +1,5 @@
 <?php
 
-use DeepCopy\f001\B;
 use Illuminate\Support\Facades\Broadcast;
 
 /*
@@ -50,7 +49,7 @@ Broadcast::channel('online', function ($user) {
         return [
             'id' => $user->id,
             'name' => $user->name,
-            'avatar' => $user->avatar_url,
+            'avatar' => $user->avatar,
         ];
     }
     // Nếu trả về null hoặc false -> Từ chối kết nối (403 Forbidden)

@@ -42,6 +42,8 @@ class User extends Authenticatable implements MustVerifyEmail// implements MustV
     protected $hidden = [
         'password',
         'remember_token',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
     ];
 
     /**
@@ -52,8 +54,40 @@ class User extends Authenticatable implements MustVerifyEmail// implements MustV
     protected $casts = [
         'email_verified_at' => 'datetime',
         'is_banned' => 'boolean',
+        'two_factor_confirmed_at' => 'datetime',
+        'two_factor_last_timestep' => 'integer',
         // 'password' => 'hashed', // Dùng cho L10/L11. Bỏ qua nếu bạn dùng L8/L9
     ];
+
+    /**
+     * Kiểm tra tài khoản đã kích hoạt hoàn chỉnh 2FA (có secret và đã confirm OTP) hay chưa.
+     */
+    public function hasEnabledTwoFactorAuthentication(): bool
+    {
+        return ! empty($this->two_factor_secret) && $this->two_factor_confirmed_at !== null;
+    }
+
+    /**
+     * Đếm số mã khôi phục còn lại hiện lưu trong DB.
+     */
+    public function recoveryCodeCount(): int
+    {
+        if (empty($this->two_factor_recovery_codes)) {
+            return 0;
+        }
+
+        $decoded = json_decode((string) $this->two_factor_recovery_codes, true);
+
+        return is_array($decoded) ? count($decoded) : 0;
+    }
+
+    /**
+     * Danh sách phiên thử thách 2FA khi đăng nhập.
+     */
+    public function twoFactorChallenges()
+    {
+        return $this->hasMany(TwoFactorChallenge::class);
+    }
 
     /**
      * "Accessor" (Hàm truy cập) ảo: $user->is_banned

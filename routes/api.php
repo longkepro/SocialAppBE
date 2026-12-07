@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\SettingController;
 use App\Http\Controllers\Api\Superadmin\UserRoleController;
 use App\Http\Controllers\Api\NewsCrawlerController;
 use App\Http\Controllers\Api\UserProfileController;
+use App\Http\Controllers\Auth\TwoFactorController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -36,7 +37,10 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::middleware(['auth:sanctum'])->get('/user', function (Request $request) {
-    return $request->user();
+    $user = $request->user();
+    $user->setAttribute('two_factor_enabled', $user->hasEnabledTwoFactorAuthentication());
+
+    return $user;
 });
 
 require __DIR__.'/auth.php';
@@ -107,6 +111,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('/profile/details', [UserProfileController::class, 'updateProfile']);
     //  đổi (change) mật khẩu (password)
     Route::patch('/profile/password', [UserProfileController::class, 'updatePassword']);
+
+    // Quản lý xác thực 2 yếu tố (TOTP + Recovery Codes)
+    Route::get('/2fa/status', [TwoFactorController::class, 'status']);
+    Route::post('/2fa/setup', [TwoFactorController::class, 'setup'])->middleware('throttle:5,1,2fa-setup');
+    Route::post('/2fa/confirm', [TwoFactorController::class, 'confirm'])->middleware('throttle:10,1,2fa-confirm');
+    Route::post('/2fa/disable', [TwoFactorController::class, 'disable'])->middleware('throttle:5,1,2fa-disable');
+    Route::post('/2fa/recovery-codes/regenerate', [TwoFactorController::class, 'regenerateRecoveryCodes'])->middleware('throttle:3,5,2fa-regenerate');
 
     // xóa tài khoản
     Route::delete('/profile/delete', [UserProfileController::class, 'destroy']);

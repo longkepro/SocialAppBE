@@ -31,7 +31,9 @@ return [
     |
     */
 
-    'expiration' => null,
+    'expiration' => env('SANCTUM_EXPIRATION_MINUTES', 10080) !== null && env('SANCTUM_EXPIRATION_MINUTES', 10080) !== ''
+        ? (int) env('SANCTUM_EXPIRATION_MINUTES', 10080)
+        : null,
 
     /*
     |--------------------------------------------------------------------------

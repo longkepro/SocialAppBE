@@ -8,6 +8,7 @@ use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Support\Facades\URL;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -28,6 +29,17 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot()
     {
+        Password::defaults(function () {
+            $rule = Password::min(8)
+                ->mixedCase()
+                ->numbers()
+                ->symbols();
+
+            return filter_var(env('PASSWORD_CHECK_UNCOMPROMISED', false), FILTER_VALIDATE_BOOLEAN)
+                ? $rule->uncompromised()
+                : $rule;
+        });
+
         // Tùy chỉnh link xác thực email để trỏ về Frontend
         VerifyEmail::createUrlUsing(function ($notifiable) {
 

@@ -11,7 +11,9 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Mews\Purifier\Facades\Purifier;
 
 class ProcessCrawledArticleJob implements ShouldQueue
@@ -42,7 +44,7 @@ class ProcessCrawledArticleJob implements ShouldQueue
                 ['email' => $botEmail],
                 [
                     'name' => 'Bot ' . $this->data->sourceName,
-                    'password' => bcrypt('system-bot-news-token-' . rand(1000, 9999)),
+                    'password' => Hash::make(Str::random(32)),
                     'avatar' => 'https://ui-avatars.com/api/?name=' . urlencode($this->data->sourceName) . '&background=0D8ABC&color=fff',
                 ]
             );

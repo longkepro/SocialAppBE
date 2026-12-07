@@ -12,6 +12,8 @@
             status: "{{ $status }}",
             token: "{{ $token ?? '' }}",
             user: @json($user ?? null),
+            challenge_token: "{{ $challenge_token ?? '' }}",
+            expires_in: {{ (int) ($expires_in ?? 0) }},
             message: "{{ $message ?? '' }}"
         };
 

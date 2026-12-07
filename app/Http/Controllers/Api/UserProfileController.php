@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
+use App\Services\Auth\AuthSessionService;
 use CloudinaryLabs\CloudinaryLaravel\MediaAlly;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -65,7 +66,7 @@ class UserProfileController extends Controller
         ]);
 
         // 2. (QUAN TRỌNG) Kiểm tra (Check) xem 'current_password' (mật khẩu hiện tại) có đúng không
-        if (!Hash::check($validated['current_password'], $user->password)) {
+        if ($user->password === null || ! Hash::check($validated['current_password'], $user->password)) {
             throw ValidationException::withMessages([
                 'current_password' => 'Mật khẩu hiện tại không chính xác.'
             ]);
@@ -76,8 +77,9 @@ class UserProfileController extends Controller
             'password' => Hash::make($validated['password'])
         ]);
 
-        // (Tùy chọn: Xóa (Delete) tất cả các token (mã) khác để bảo mật (security))
-        // $user->tokens()->where('id', '!=', $request->user()->currentAccessToken()->id)->delete();
+        // Thu hồi toàn bộ token cũ trên các thiết bị khác (giữ lại phiên hiện tại) và xóa challenge 2FA chưa dùng.
+        $currentTokenId = optional($request->user()->currentAccessToken())->id;
+        app(AuthSessionService::class)->revokeAllSessions($user, $currentTokenId);
 
         return response()->json([
             'message' => 'Mật khẩu đã được cập nhật (updated) thành công.'

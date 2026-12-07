@@ -4,40 +4,53 @@ namespace App\Http\Controllers\Api\Moderator;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
-use App\Http\Resources\UserResource;
-use Illuminate\Http\Request;
+use App\Services\Auth\AuthSessionService;
 use Illuminate\Validation\ValidationException;
-
 
 class AdminAuthController extends Controller
 {
+    public function __construct(
+        private readonly AuthSessionService $authSessionService
+    ) {
+    }
+
     /**
      * Đăng nhập dành riêng cho Admin/Mod
      */
     public function store(LoginRequest $request)
     {
-        $request->authenticate();
-
-        $user = $request->user();
+        $user = $request->authenticateUser();
 
         // Nếu không phải Mod/Admin/Superadmin -> từ chối
-        if (!in_array($user->role, ['admin', 'superadmin', 'moderator'])) {
+        if (! in_array($user->role, ['admin', 'superadmin', 'moderator'])) {
             throw ValidationException::withMessages([
                 'email' => 'Tài khoản này không có quyền truy cập quản trị.',
             ]);
         }
 
+        $this->authSessionService->ensureNotBanned($user);
+        $this->authSessionService->rehashPasswordIfNeeded($user, (string) $request->input('password'));
+
+        if ($user->hasEnabledTwoFactorAuthentication()) {
+            $challenge = $this->authSessionService->createTwoFactorChallenge(
+                $user,
+                'admin',
+                $request->ip()
+            );
+
+            return response()->json([
+                'two_factor_required' => true,
+                'challenge_token' => $challenge['challenge_token'],
+                'expires_in' => $challenge['expires_in'],
+                'message' => 'Vui lòng nhập mã xác thực 2 yếu tố.',
+            ]);
+        }
+
         $token = $user->createToken('admin-token')->plainTextToken;
 
-        // Lấy data từ UserResource như bình thường
-        $userData = (new UserResource($user))->toArray($request);
-
-        // CHỈ THÊM role KHI ĐĂNG NHẬP QUA CỔNG ADMIN
-        // (ở đây chắc chắn user là admin/superadmin/mod rồi)
-        $userData['role'] = $user->role;
-
         return response()->json([
-            'user'  => $userData,
+            'two_factor_required' => false,
+            'user' => $this->authSessionService->formatAuthUser($user, $request, true),
             'token' => $token,
         ]);
     }

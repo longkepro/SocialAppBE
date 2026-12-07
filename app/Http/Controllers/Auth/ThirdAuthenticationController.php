@@ -3,32 +3,36 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Services\Auth\AuthSessionService;
 use Illuminate\Http\Request;
 use Laravel\Socialite\Facades\Socialite;
-use App\Models\User;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
 
 class ThirdAuthenticationController extends Controller
 {
+    public function __construct(
+        private readonly AuthSessionService $authSessionService
+    ) {
+    }
+
     public function redirectToGoogle()
     {
         return Socialite::driver('google')
-        ->stateless()
-        ->with(['prompt' => 'select_account'])
-        ->redirectUrl(route('GoogleCallback'))
-        ->redirect();
+            ->stateless()
+            ->with(['prompt' => 'select_account'])
+            ->redirectUrl(route('GoogleCallback'))
+            ->redirect();
     }
 
-     public function handleGoogleCallback()
+    public function handleGoogleCallback(Request $request)
     {
         $googleUser = Socialite::driver('google')
-        ->stateless()
-        ->user();//bỏ qua được, Intelephense đoán kiểu trả về là Laravel\Socialite\Contracts\Provider, tức là interface: nên sẽ báo lỗi stateless(), nhưng PHP không cần biết kiểu trả về tại thời điểm biên dịch như Java/C#. Miễn là object thực sự có method stateless() thì PHP vẫn chạy tốt.
-        //dd($googleUser);
+            ->stateless()
+            ->user();
+
         $user = User::where('email', $googleUser->getEmail())->first();
 
-        if (!$user) {
+        if (! $user) {
             $user = User::create([
                 'email' => $googleUser->getEmail(),
                 'name' => $googleUser->getName(),
@@ -37,45 +41,82 @@ class ThirdAuthenticationController extends Controller
             ]);
         }
 
-        $token = $user->createToken('google-auth')->plainTextToken;
-        return view('callback', [
-            'token' => $token,
-            'user' => $user,
-            'status' => 'success'
-        ]);
+        return $this->completeOAuthLogin($user, 'google', $request);
     }
 
     public function redirectToGithub()
     {
         return Socialite::driver('github')
-        ->stateless()
-        ->with(['prompt' => 'select_account'])
-        ->redirectUrl(route('GithubCallback'))
-        ->redirect();
+            ->stateless()
+            ->with(['prompt' => 'select_account'])
+            ->redirectUrl(route('GithubCallback'))
+            ->redirect();
     }
 
-    public function handleGithubCallback()
+    public function handleGithubCallback(Request $request)
     {
         $gitHubUser = Socialite::driver('github')
-        ->stateless()
-        ->user();
+            ->stateless()
+            ->user();
 
         $user = User::where('email', $gitHubUser->getEmail())->first();
 
-        if (!$user) {
+        if (! $user) {
             $user = User::create([
                 'email' => $gitHubUser->getEmail(),
-                'name' => $gitHubUser->getEmail(),
+                'name' => $gitHubUser->getName() ?: $gitHubUser->getEmail(),
                 'github_id' => $gitHubUser->getId(),
                 'avatar' => $gitHubUser->getAvatar(),
             ]);
         }
 
-        $token = $user->createToken('github-auth')->plainTextToken;
-         return view('callback', [
+        return $this->completeOAuthLogin($user, 'github', $request);
+    }
+
+    /**
+     * Áp dụng đồng nhất kiểm tra khóa tài khoản và 2FA cho các callback OAuth.
+     */
+    private function completeOAuthLogin(User $user, string $provider, Request $request)
+    {
+        if ($user->is_banned) {
+            $this->authSessionService->revokeAllSessions($user);
+
+            return response()->view('callback', [
+                'status' => 'error',
+                'token' => '',
+                'user' => null,
+                'challenge_token' => '',
+                'expires_in' => 0,
+                'message' => $this->authSessionService->formatBannedMessage($user),
+            ], 403);
+        }
+
+        if ($user->hasEnabledTwoFactorAuthentication()) {
+            $challenge = $this->authSessionService->createTwoFactorChallenge(
+                $user,
+                $provider,
+                $request->ip()
+            );
+
+            return response()->view('callback', [
+                'status' => 'two_factor_required',
+                'token' => '',
+                'user' => null,
+                'challenge_token' => $challenge['challenge_token'],
+                'expires_in' => $challenge['expires_in'],
+                'message' => 'Vui lòng nhập mã xác thực 2 yếu tố.',
+            ]);
+        }
+
+        $token = $user->createToken($provider . '-auth')->plainTextToken;
+
+        return view('callback', [
+            'status' => 'success',
             'token' => $token,
-            'user' => $user,
-            'status' => 'success'
+            'user' => $this->authSessionService->formatAuthUser($user, $request),
+            'challenge_token' => '',
+            'expires_in' => 0,
+            'message' => '',
         ]);
     }
 }

@@ -25,6 +25,8 @@ RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
         gd \
         zip
 
+RUN php -r "if (!defined('PASSWORD_ARGON2ID')) { fwrite(STDERR, 'Missing PASSWORD_ARGON2ID support' . PHP_EOL); exit(1); }"
+
 # Cài đặt Composer từ image chính thức
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 

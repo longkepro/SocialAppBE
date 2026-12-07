@@ -248,7 +248,8 @@ class TwoFactorAuthTest extends TestCase
         $verifyResp->assertOk()
             ->assertJsonPath('used_recovery_code', false)
             ->assertJsonPath('recovery_codes_remaining', 8)
-            ->assertJsonPath('user.two_factor_enabled', true);
+            ->assertJsonPath('user.two_factor_enabled', true)
+            ->assertJsonMissingPath('user.banned_until');
 
         $bearer = $verifyResp->json('token');
         $this->assertNotEmpty($bearer);

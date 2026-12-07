@@ -136,7 +136,8 @@ class AuthSecurityHardeningTest extends TestCase
         ]);
 
         $response->assertOk()
-            ->assertJsonPath('two_factor_required', false);
+            ->assertJsonPath('two_factor_required', false)
+            ->assertJsonMissingPath('user.banned_until');
         $this->assertNotEmpty($response->json('token'));
 
         $freshHash = $user->fresh()->password;

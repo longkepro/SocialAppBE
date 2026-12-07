@@ -117,7 +117,7 @@ class AuthSessionService
      */
     public function formatAuthUser(User $user, Request $request, bool $includeRole = false): array
     {
-        $data = (new UserResource($user))->toArray($request);
+        $data = (new UserResource($user))->resolve($request);
 
         $data['email'] = $user->email;
         $data['email_verified_at'] = $user->email_verified_at;

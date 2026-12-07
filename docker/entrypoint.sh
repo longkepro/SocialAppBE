@@ -20,5 +20,8 @@ php /var/www/html/artisan package:discover --ansi || true
 # Xóa cache cũ để nhận biến môi trường mới từ Render
 php /var/www/html/artisan optimize:clear || true
 
+# Tự động chạy database migrations (idempotent) khi container khởi động
+php /var/www/html/artisan migrate --force
+
 # Khởi chạy Supervisord để chạy đồng thời Nginx, PHP-FPM và Queue Worker
 exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf

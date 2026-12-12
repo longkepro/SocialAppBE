@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Services\Security\TokenService;
 use Illuminate\Http\Request;
 use Laravel\Socialite\Facades\Socialite;
 use App\Models\User;
@@ -20,7 +21,7 @@ class ThirdAuthenticationController extends Controller
         ->redirect();
     }
 
-     public function handleGoogleCallback()
+     public function handleGoogleCallback(Request $request, TokenService $tokenService)
     {
         $googleUser = Socialite::driver('google')
         ->stateless()
@@ -37,9 +38,19 @@ class ThirdAuthenticationController extends Controller
             ]);
         }
 
-        $token = $user->createToken('google-auth')->plainTextToken;
+        $pair = $tokenService->issueTokenPair(
+            $user,
+            $request->header('X-Device-Id'),
+            $request->header('X-Device-Name'),
+            $request->ip(),
+            'oauth-auth'
+        );
+
         return view('callback', [
-            'token' => $token,
+            'token' => $pair['access_token'],
+            'access_token' => $pair['access_token'],
+            'refresh_token' => $pair['refresh_token'],
+            'expires_in' => $pair['expires_in'],
             'user' => $user,
             'status' => 'success'
         ]);
@@ -54,7 +65,7 @@ class ThirdAuthenticationController extends Controller
         ->redirect();
     }
 
-    public function handleGithubCallback()
+    public function handleGithubCallback(Request $request, TokenService $tokenService)
     {
         $gitHubUser = Socialite::driver('github')
         ->stateless()
@@ -71,9 +82,19 @@ class ThirdAuthenticationController extends Controller
             ]);
         }
 
-        $token = $user->createToken('github-auth')->plainTextToken;
-         return view('callback', [
-            'token' => $token,
+        $pair = $tokenService->issueTokenPair(
+            $user,
+            $request->header('X-Device-Id'),
+            $request->header('X-Device-Name'),
+            $request->ip(),
+            'oauth-auth'
+        );
+
+        return view('callback', [
+            'token' => $pair['access_token'],
+            'access_token' => $pair['access_token'],
+            'refresh_token' => $pair['refresh_token'],
+            'expires_in' => $pair['expires_in'],
             'user' => $user,
             'status' => 'success'
         ]);

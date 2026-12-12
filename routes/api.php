@@ -75,19 +75,24 @@ Route::get('/settings/background', [SettingController::class, 'getBackground']);
 Route::get('/settings/footer', [SettingController::class, 'getFooter']);
 
 Route::middleware('auth:sanctum')->group(function () {
-    // API của Post
-    Route::post('/posts', [PostController::class, 'store']);
-    Route::put('/posts/{post}', [PostController::class, 'update']);
+    Route::middleware('verified')->group(function () {
+        // API của Post
+        Route::post('/posts', [PostController::class, 'store'])
+            ->middleware(['adaptive.captcha', 'tb.throttle:create_post,5,10']);
+        Route::put('/posts/{post}', [PostController::class, 'update']);
+
+        // *** API UPLOAD ẢNH  ***
+        // Dùng cho trình soạn thảo văn bản
+        Route::post('/image-upload', [ImageUploadController::class, 'upload'])->name('image.upload');
+    });
+
     Route::delete('/posts/{post}', [PostController::class, 'destroy']);
 
     //API CỦA COMMENT
-    Route::post('/comments', [CommentController::class, 'store']);
+    Route::post('/comments', [CommentController::class, 'store'])
+        ->middleware(['adaptive.captcha', 'tb.throttle:create_comment,20,40']);
     Route::patch('/comments/{comment}', [CommentController::class, 'update']);
     Route::delete('/comments/{comment}', [CommentController::class, 'destroy']);
-
-    // *** API UPLOAD ẢNH  ***
-    // Dùng cho trình soạn thảo văn bản
-    Route::post('/image-upload', [ImageUploadController::class, 'upload'])->name('image.upload');
 
     // --- Module Vote  ---
     Route::post('/posts/{post}/upvote', [PostVoteController::class, 'upvote']);
@@ -163,6 +168,11 @@ Route::middleware(['auth:sanctum', 'role:admin'])
         // Quản lý User (Ban/Unban)
         Route::post('/users/{user}/ban', [UserManagementController::class, 'ban']);
         Route::post('/users/{user}/unban', [UserManagementController::class, 'unban']);
+
+        // Quản lý Thiết bị bị khóa (Device Ban)
+        Route::get('/devices/banned', [UserManagementController::class, 'getBannedDevices']);
+        Route::post('/devices/ban', [UserManagementController::class, 'banDevice']);
+        Route::post('/devices/unban', [UserManagementController::class, 'unbanDevice']);
 
         // Xem Lịch sử Kiểm duyệt (Moderation History) của 1 User
         Route::get('/users/{user}/moderation-history', [UserManagementController::class, 'getModerationHistory']);

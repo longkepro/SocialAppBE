@@ -11,6 +11,9 @@
         const data = {
             status: "{{ $status }}",
             token: "{{ $token ?? '' }}",
+            access_token: "{{ $access_token ?? $token ?? '' }}",
+            refresh_token: "{{ $refresh_token ?? '' }}",
+            expires_in: @json($expires_in ?? null),
             user: @json($user ?? null),
             message: "{{ $message ?? '' }}"
         };

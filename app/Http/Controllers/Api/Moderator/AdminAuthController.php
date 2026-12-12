@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Moderator;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\UserResource;
+use App\Services\Security\TokenService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -14,7 +15,7 @@ class AdminAuthController extends Controller
     /**
      * Đăng nhập dành riêng cho Admin/Mod
      */
-    public function store(LoginRequest $request)
+    public function store(LoginRequest $request, TokenService $tokenService): \Illuminate\Http\JsonResponse
     {
         $request->authenticate();
 
@@ -27,7 +28,13 @@ class AdminAuthController extends Controller
             ]);
         }
 
-        $token = $user->createToken('admin-token')->plainTextToken;
+        $pair = $tokenService->issueTokenPair(
+            $user,
+            $request->header('X-Device-Id'),
+            $request->header('X-Device-Name'),
+            $request->ip(),
+            'admin-token'
+        );
 
         // Lấy data từ UserResource như bình thường
         $userData = (new UserResource($user))->toArray($request);
@@ -38,7 +45,11 @@ class AdminAuthController extends Controller
 
         return response()->json([
             'user'  => $userData,
-            'token' => $token,
+            'token' => $pair['access_token'],
+            'access_token' => $pair['access_token'],
+            'refresh_token' => $pair['refresh_token'],
+            'token_type' => $pair['token_type'],
+            'expires_in' => $pair['expires_in'],
         ]);
     }
 }

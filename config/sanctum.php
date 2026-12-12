@@ -31,7 +31,9 @@ return [
     |
     */
 
-    'expiration' => null,
+    'expiration' => (int) env('SANCTUM_ACCESS_TOKEN_TTL', 15),
+
+    'refresh_expiration_days' => (int) env('REFRESH_TOKEN_TTL_DAYS', 14),
 
     /*
     |--------------------------------------------------------------------------

@@ -25,6 +25,12 @@ Route::get('/swagger', function () {
     return redirect('/swagger/index.html');
 });
 
+Route::get('/captcha/turnstile-mobile', function () {
+    return view('captcha.turnstile', [
+        'siteKey' => config('services.turnstile.site_key', ''),
+    ]);
+});
+
 
 
 

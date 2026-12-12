@@ -47,4 +47,19 @@ return [
     'client_secret' => env('GITHUB_CLIENT_SECRET'),
     'redirect' => env('GITHUB_REDIRECT_URI'),
     ],
+
+    'captcha' => [
+        'provider' => env('CAPTCHA_PROVIDER', 'turnstile'),
+    ],
+
+    'turnstile' => [
+        'site_key' => env('TURNSTILE_SITE_KEY'),
+        'secret_key' => env('TURNSTILE_SECRET_KEY'),
+    ],
+
+    'recaptcha' => [
+        'site_key' => env('RECAPTCHA_SITE_KEY'),
+        'secret_key' => env('RECAPTCHA_SECRET_KEY'),
+        'min_score' => env('RECAPTCHA_MIN_SCORE', 0.5),
+    ],
 ];

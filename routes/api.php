@@ -159,6 +159,10 @@ Route::middleware(['hmac.verify', 'auth:sanctum', 'role:moderator'])
         Route::get('/content/removed-posts', [ModerationController::class, 'getRemovedPosts']);
         Route::get('/content/removed-comments', [ModerationController::class, 'getRemovedComments']);
 
+        // [Kỹ thuật 2] Hàng đợi duyệt bài viết tự động / Fail-safe (pending_review)
+        Route::get('/content/pending-posts', [ModerationController::class, 'getPendingPosts']);
+        Route::post('/posts/{post}/approve', [ModerationController::class, 'approvePendingPost']);
+
         // 3. (MỚI) Khôi phục nội dung
         Route::post('/posts/{post}/restore', [ModerationController::class, 'restorePost']);
         Route::post('/comments/{comment}/restore', [ModerationController::class, 'restoreComment']);

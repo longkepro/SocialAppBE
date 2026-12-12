@@ -3,52 +3,55 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\Security\Exif\ImageMetadataStripper;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use CloudinaryLabs\CloudinaryLaravel\Facades\Cloudinary; // <-- Giữ nguyên Facade (Giao diện) gốc của bạn
 
 class ImageUploadController extends Controller
 {
     /**
-     * Xử lý việc upload (tải lên) ảnh từ trình soạn thảo (ví dụ: TinyMCE).
-     *
-     * @param Request $request
-     * @return \Illuminate\Http\JsonResponse
+     * Xử lý việc upload (tải lên) ảnh từ trình soạn thảo (ví dụ: TinyMCE / Android Compose).
+     * Tích hợp [Kỹ thuật 3] EXIF Data Stripping & Magic Bytes Validation phía Server trước khi đẩy lên Cloudinary.
      */
-
-    // (SỬA) Đổi (Change) tên hàm (method) từ 'upload' -> 'store'
-    // để khớp (match) với file 'routes/api.php' (file 03, 10:44 AM)
-    public function upload(Request $request)
+    public function upload(Request $request, ImageMetadataStripper $stripper)
     {
-        // 1. Validate (Xác thực) file (tệp) (Giữ nguyên)
+        // 1. Validate cơ bản từ Laravel
         $request->validate([
-            'file' => 'required|image|mimes:jpeg,png,jpg,gif|max:5120', // 5MB max
+            'file' => 'required|image|mimes:jpeg,png,jpg,gif,webp|max:5120', // 5MB max
         ]);
 
-        try {
-            // 2. Upload (Tải lên) file (tệp) LÊN Cloudinary VÀ Tối ưu (Optimize)
-            $uploadedFile = Cloudinary::upload($request->file('file')->getRealPath(), [
-                'folder' => 'laravel_posts', // Tên thư mục (folder) trên Cloudinary
-                'resource_type' => 'image',
+        // 2. [Kỹ thuật 3] Kiểm tra Magic Bytes, chống Decompression Bomb & xóa sạch 100% EXIF/GPS
+        $sanitized = $stripper->stripUploadedFile(
+            $request->file('file'),
+            ImageMetadataStripper::PRESET_POST,
+            'file'
+        );
 
-                // (MỚI) Áp dụng (Apply) biến đổi (transformations) ngay lúc upload (tải lên)
+        try {
+            // 3. Upload tệp ảnh ĐÃ XÓA EXIF lên Cloudinary với tên định danh UUID ngẫu nhiên
+            $uploadedFile = Cloudinary::upload($sanitized->tempPath, [
+                'folder' => 'laravel_posts',
+                'public_id' => $sanitized->publicIdUuid,
+                'resource_type' => 'image',
                 'transformation' => [
                     [
-                        'quality' => 'auto:low', // Tự động nén (compress) (low)
-                        'fetch_format' => 'auto' // Tự động chọn (choose) định dạng (format) (webp, avif...)
-                    ]
-                ]
+                        'quality' => 'auto:low',
+                        'fetch_format' => 'auto',
+                    ],
+                ],
             ]);
 
-            // 3. (SỬA LỖI) Lấy (Get) URL (Đường dẫn) an toàn (secure) (đã tối ưu (optimized))
-            // (Thay vì gọi (call) Cloudinary::url())
             $optimizedUrl = $uploadedFile->getSecurePath();
 
-            // 4. Trả về (Return) JSON (Định dạng Đối tượng JavaScript)
             return response()->json(['location' => $optimizedUrl], 200);
-
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
-            // 5. Trả về (Return) lỗi (error)
             return response()->json(['message' => 'Upload thất bại: ' . $e->getMessage()], 500);
+        } finally {
+            // Dọn sạch file tạm trên server ngay sau khi upload xong hoặc gặp lỗi
+            $sanitized->cleanup();
         }
     }
 }

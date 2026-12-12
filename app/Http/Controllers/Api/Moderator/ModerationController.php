@@ -223,6 +223,40 @@ class ModerationController extends Controller
         ]);
     }
 
+    /**
+     * [Kỹ thuật 2] Lấy danh sách bài viết đang chờ duyệt tự động / fail-safe (status = pending_review).
+     */
+    public function getPendingPosts(Request $request)
+    {
+        $limit = (int) $request->query('limit', 10);
+        $posts = Post::where('status', 'pending_review')
+            ->with(['user', 'category'])
+            ->withCount('allComments as comments_count')
+            ->withSum('votes as vote_score', 'vote')
+            ->orderByDesc('created_at')
+            ->paginate(max(1, min(50, $limit)));
+
+        return PostResource::collection($posts);
+    }
+
+    /**
+     * [Kỹ thuật 2] Moderator duyệt công khai một bài viết đang ở trạng thái pending_review.
+     */
+    public function approvePendingPost(Post $post)
+    {
+        if ($post->status !== 'pending_review') {
+            return response()->json(['message' => 'Bài viết này không ở trạng thái chờ duyệt.'], 422);
+        }
+
+        $post->update(['status' => 'published']);
+        $post->load(['user', 'category']);
+
+        return response()->json([
+            'message' => 'Đã duyệt công khai bài viết.',
+            'post' => new PostResource($post),
+        ], 200);
+    }
+
     //Lấy các comment đã bị gỡ bỏ
     public function getRemovedComments(Request $request){
         $validated = $request->validate([

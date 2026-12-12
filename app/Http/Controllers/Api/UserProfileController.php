@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\UserResource;
 use App\Services\Auth\AuthSessionService;
+use App\Services\Security\Exif\ImageMetadataStripper;
+use CloudinaryLabs\CloudinaryLaravel\Facades\Cloudinary;
 use CloudinaryLabs\CloudinaryLaravel\MediaAlly;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -91,9 +93,8 @@ class UserProfileController extends Controller
      * @param  \Illuminate\Http\Request  $request
      * @return \Illuminate\Http\JsonResponse
      */
-    public function updateAvatar(Request $request)
+    public function updateAvatar(Request $request, ImageMetadataStripper $stripper)
     {
-        // (SỬA) Dùng 'avatar' (ảnh đại diện) (từ file (tệp) 03) và `File::image()`
         $validated = $request->validate([
             'avatar' => [
                 'required',
@@ -105,60 +106,86 @@ class UserProfileController extends Controller
         /** @var \App\Models\User $user */
         $user = $request->user();
 
+        // [Kỹ thuật 3] Kiểm tra Magic Bytes & xóa sạch EXIF/GPS trước khi đẩy avatar lên Cloudinary
+        $sanitized = $stripper->stripUploadedFile(
+            $validated['avatar'],
+            ImageMetadataStripper::PRESET_AVATAR,
+            'avatar'
+        );
+
         try {
-            // (SỬA) Dùng `storeOnCloudinary`
-            $uploadedFile = $validated['avatar']->storeOnCloudinary('user_avatars', [
-                // (THÊM LẠI) Logic (Logic) Tối ưu (Optimize)
+            $uploadedFile = Cloudinary::upload($sanitized->tempPath, [
+                'folder' => 'user_avatars',
+                'public_id' => $sanitized->publicIdUuid,
+                'resource_type' => 'image',
                 'transformation' => [
                     'quality' => 'auto:eco',
-                    'fetch_format' => 'auto'
-                ]
+                    'fetch_format' => 'auto',
+                ],
             ]);
 
             $url = $uploadedFile->getSecurePath();
             $user->update(['avatar' => $url]);
 
-            // (LOGIC (LOGIC) CỦA BẠN) Trả về (Return) UserResource (Định dạng Người dùng)
             return new UserResource($user->fresh());
-
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return response()->json([
-                'message' => 'Upload thất bại: ' . $e->getMessage()
+                'message' => 'Upload thất bại: ' . $e->getMessage(),
             ], 500);
+        } finally {
+            $sanitized->cleanup();
         }
     }
 
     /**
      * Cập nhật (Update) ảnh bìa (cover photo) của user (người dùng)
-     * (Dùng logic (logic) `storeOnCloudinary` của bạn)
+     * Tích hợp [Kỹ thuật 3] EXIF Data Stripping trước khi upload lên Cloudinary.
      */
-    public function updateCoverPhoto(Request $request)
+    public function updateCoverPhoto(Request $request, ImageMetadataStripper $stripper)
     {
-        // (SỬA) Dùng 'cover' (ảnh bìa) (từ file (tệp) 03)
         $validated = $request->validate([
-            'cover' => 'required|image|mimes:jpeg,png,jpg,gif|max:10240', // 10MB
+            'cover' => 'required|image|mimes:jpeg,png,jpg,gif,webp|max:10240', // 10MB
         ]);
 
         /** @var \App\Models\User $user */
         $user = $request->user();
 
-        // (SỬA) Dùng 'cover' (ảnh bìa)
-        $uploadedFile = $validated['cover']->storeOnCloudinary('user_covers', [
-             // (THÊM LẠI) Logic (Logic) Tối ưu (Optimize)
-            'transformation' => [
-                'quality' => 'auto:low',
-                'fetch_format' => 'auto'
-            ]
-        ]);
+        // [Kỹ thuật 3] Kiểm tra Magic Bytes & xóa sạch EXIF/GPS trước khi đẩy ảnh bìa lên Cloudinary
+        $sanitized = $stripper->stripUploadedFile(
+            $validated['cover'],
+            ImageMetadataStripper::PRESET_COVER,
+            'cover'
+        );
 
-        $coverPhotoUrl = $uploadedFile->getSecurePath();
+        try {
+            $uploadedFile = Cloudinary::upload($sanitized->tempPath, [
+                'folder' => 'user_covers',
+                'public_id' => $sanitized->publicIdUuid,
+                'resource_type' => 'image',
+                'transformation' => [
+                    'quality' => 'auto:low',
+                    'fetch_format' => 'auto',
+                ],
+            ]);
 
-        $user->update([
-            'cover_photo_url' => $coverPhotoUrl,
-        ]);
+            $coverPhotoUrl = $uploadedFile->getSecurePath();
 
-        // (LOGIC (LOGIC) CỦA BẠN) Trả về (Return) UserResource (Định dạng Người dùng)
-        return new UserResource($user->fresh());
+            $user->update([
+                'cover_photo_url' => $coverPhotoUrl,
+            ]);
+
+            return new UserResource($user->fresh());
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Upload thất bại: ' . $e->getMessage(),
+            ], 500);
+        } finally {
+            $sanitized->cleanup();
+        }
     }
 
     public function destroy(Request $request){

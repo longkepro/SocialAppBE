@@ -5,9 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\PostResource;
 use App\Models\Post;
+use App\Services\Security\DeepLink\DeepLinkSecurityValidator;
+use App\Services\Security\Moderation\ContentModerationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate; // Dùng cho Policy
+use Illuminate\Validation\ValidationException;
 use Mews\Purifier\Facades\Purifier; // Dùng để chống XSS
 use Illuminate\Database\Eloquent\Builder; // Dùng để type-hint $query
 use App\Models\User;
@@ -134,7 +137,11 @@ class PostController extends Controller
     /**
      * Tạo bài viết mới.
      */
-    public function store(Request $request)
+    public function store(
+        Request $request,
+        DeepLinkSecurityValidator $deepLinkValidator,
+        ContentModerationService $moderationService
+    )
     {
         $validated = $request->validate([
             'title' => 'required|string|max:255',
@@ -143,9 +150,6 @@ class PostController extends Controller
             'category_id' => 'required|integer|exists:categories,id',
             'thumbnail_url' => 'nullable|url|max:500', // Phải là URL (từ Cloudinary)
         ]);
-
-        // Làm sạch HTML (Chống XSS)
-        $safeContent = Purifier::clean($validated['content_html']);
 
         /** @var \App\Models\User $user */
         $user = Auth::user();
@@ -157,60 +161,87 @@ class PostController extends Controller
             ]);
         }
 
-        // Tạo bài viết
+        $thumbnailUrl = $validated['thumbnail_url'] ?? null;
+
+        // [Kỹ thuật 1] Kiểm tra Deep Link & liên kết không an toàn bắt buộc phía Backend (HTTP 422 nếu vi phạm)
+        $deepLinkValidator->assertValidPostLinks(
+            $validated['title'],
+            $validated['content_html'],
+            $thumbnailUrl
+        );
+
+        // [Kỹ thuật 2] Kiểm duyệt tự động 4 tầng (XSS/Purifier -> Anti-Evasion -> Rule/PII -> AI Server-to-Server + Audit Log)
+        $moderation = $moderationService->moderatePost(
+            title: $validated['title'],
+            rawContentHtml: $validated['content_html'],
+            thumbnailUrl: $thumbnailUrl,
+            userId: $user->id,
+            action: 'CREATE',
+            clientIp: $request->ip(),
+        );
+
+        if ($moderation->isRejected()) {
+            throw ValidationException::withMessages([
+                'moderation' => $moderation->rejectionMessages(),
+            ]);
+        }
+
+        // Tạo bài viết với nội dung đã làm sạch và trạng thái kiểm duyệt ('published' hoặc 'pending_review')
         $post = $user->posts()->create([
             'title' => $validated['title'],
-            'content_html' => $safeContent,
-            'category_id' => $validated['category_id'], // <-- THÊM MỚI
-            'thumbnail_url' => $validated['thumbnail_url'], // <-- THÊM MỚI
-            'status'=>'published',
+            'content_html' => $moderation->sanitizedHtml,
+            'category_id' => $validated['category_id'],
+            'thumbnail_url' => $thumbnailUrl,
+            'status' => $moderation->postStatus(),
         ]);
 
-        $post_notification = [
-            'post_id' => $post->id,
-            'title' => $post->title,
-            'created_at' => now(),
-            'sender' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'avatar' => $user->avatar,
-            ]
-        ];
+        // Chỉ gửi thông báo công khai tới người theo dõi khi bài đã được xuất bản ('published')
+        if ($moderation->isPublished()) {
+            $post_notification = [
+                'post_id' => $post->id,
+                'title' => $post->title,
+                'created_at' => now(),
+                'sender' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'avatar' => $user->avatar,
+                ]
+            ];
 
-        dispatch(new PostNotification((object)$post_notification,$user->followers()->pluck('users.id')->toArray()))->onQueue('notification');
+            dispatch(new PostNotification((object)$post_notification,$user->followers()->pluck('users.id')->toArray()))->onQueue('notification');
 
-        $notification=Notification::create([
-            'sender_id' => $user->id,
-            'type' => 'post',
-            'post_id' => $post->id,
-            'comment_id' => null,
-            'created_at' => now(),
-        ]);
+            $notification=Notification::create([
+                'sender_id' => $user->id,
+                'type' => 'post',
+                'post_id' => $post->id,
+                'comment_id' => null,
+                'created_at' => now(),
+            ]);
 
-        $followerIds = $user->followers()->pluck('users.id')->toArray();
-        //dd($followerIds);
+            $followerIds = $user->followers()->pluck('users.id')->toArray();
 
-        //dd($notificationData);
-        dispatch(new StoreUserPostNotification(
-            $notification->id,
-            $user->id,
-            $post->id,
-            null,
-            'post',
-            $followerIds
-        ))->onQueue('notification');
+            dispatch(new StoreUserPostNotification(
+                $notification->id,
+                $user->id,
+                $post->id,
+                null,
+                'post',
+                $followerIds
+            ))->onQueue('notification');
+        }
 
         // Tải lại các quan hệ cần thiết để trả về JSON chuẩn
-        // (MỚI: Thêm 'category')
         $post->load(['user', 'category']);
-
-        // Tải các giá trị (count/sum) cho bài viết mới
-        // (Bài mới nên giá trị đều là 0)
         $post->loadCount('allComments as comments_count');
         $post->loadSum('votes as vote_score', 'vote');
-
-        // 'voters' sẽ là collection rỗng (vì chưa ai vote)
         $post->load('voters');
+
+        if ($moderation->isPendingReview()) {
+            return (new PostResource($post))
+                ->additional(['message' => $moderation->reason ?: 'Bài viết đã được tiếp nhận và đang chờ kiểm duyệt.'])
+                ->response()
+                ->setStatusCode(202); // 202 Accepted (Fail-safe pending_review)
+        }
 
         return (new PostResource($post))
                 ->response()
@@ -264,7 +295,12 @@ class PostController extends Controller
     /**
      * Cập nhật bài viết.
      */
-    public function update(Request $request, Post $post)
+    public function update(
+        Request $request,
+        Post $post,
+        DeepLinkSecurityValidator $deepLinkValidator,
+        ContentModerationService $moderationService
+    )
     {
         // Policy đã được check bởi middleware
 
@@ -276,25 +312,53 @@ class PostController extends Controller
             'thumbnail_url' => 'nullable|url|max:500',
         ]);
 
-        // Làm sạch HTML (Chống XSS)
-        $safeContent = Purifier::clean($validated['content_html']);
+        $thumbnailUrl = $validated['thumbnail_url'] ?? $post->thumbnail_url;
+
+        // [Kỹ thuật 1] Tái kiểm tra Deep Link khi chỉnh sửa bài (chống đăng sạch rồi sửa chèn link độc)
+        $deepLinkValidator->assertValidPostLinks(
+            $validated['title'],
+            $validated['content_html'],
+            $thumbnailUrl
+        );
+
+        // [Kỹ thuật 2] Tái kiểm duyệt nội dung 4 tầng khi chỉnh sửa bài
+        $moderation = $moderationService->moderatePost(
+            title: $validated['title'],
+            rawContentHtml: $validated['content_html'],
+            thumbnailUrl: $thumbnailUrl,
+            userId: Auth::id(),
+            action: 'UPDATE',
+            clientIp: $request->ip(),
+            postId: $post->id,
+        );
+
+        if ($moderation->isRejected()) {
+            throw ValidationException::withMessages([
+                'moderation' => $moderation->rejectionMessages(),
+            ]);
+        }
 
         $post->update([
             'title' => $validated['title'],
-            'content_html' => $safeContent,
-            'category_id' => $validated['category_id'], // <-- THÊM MỚI
-            'thumbnail_url' => $validated['thumbnail_url'], // <-- THÊM MỚI
+            'content_html' => $moderation->sanitizedHtml,
+            'category_id' => $validated['category_id'],
+            'thumbnail_url' => $thumbnailUrl,
+            'status' => $moderation->postStatus(),
         ]);
 
         // Tải lại các quan hệ để trả về JSON mới nhất
         $post->load(['user', 'category']);
-
-        // Không cần tải lại count/sum/voters vì chúng không đổi khi update
-        // Nhưng nếu muốn trả về JSON đầy đủ, ta có thể load lại
         $post->loadCount('allComments as comments_count');
         $post->loadSum('votes as vote_score', 'vote');
         if (Auth::check()) {
             $post->load(['voters' => fn($q) => $q->where('user_id', Auth::id())]);
+        }
+
+        if ($moderation->isPendingReview()) {
+            return (new PostResource($post))
+                ->additional(['message' => $moderation->reason ?: 'Bản cập nhật đang chờ kiểm duyệt trước khi hiển thị công khai.'])
+                ->response()
+                ->setStatusCode(202);
         }
 
         return new PostResource($post);

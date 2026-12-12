@@ -56,6 +56,10 @@ class PostResource extends JsonResource
                 $this->status !== 'published',
                 $this->status
             ),
+            'moderation_status' => $this->when(
+                $this->status !== 'published',
+                $this->status
+            ),
 
             // Thông tin tác giả (lồng UserResource)
             'author' => new UserResource($this->whenLoaded('user')),

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\Moderator;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Services\Auth\AuthSessionService;
+use App\Services\Security\TokenService;
 use Illuminate\Validation\ValidationException;
 
 class AdminAuthController extends Controller
@@ -17,7 +18,7 @@ class AdminAuthController extends Controller
     /**
      * Đăng nhập dành riêng cho Admin/Mod
      */
-    public function store(LoginRequest $request)
+    public function store(LoginRequest $request, TokenService $tokenService): \Illuminate\Http\JsonResponse
     {
         $user = $request->authenticateUser();
 
@@ -46,13 +47,18 @@ class AdminAuthController extends Controller
             ]);
         }
 
-        $signedToken = $this->authSessionService->createSignedToken($user, 'admin-token');
+        $pair = $tokenService->issueTokenPair(
+            $user,
+            $request->header('X-Device-Id'),
+            $request->header('X-Device-Name'),
+            $request->ip(),
+            'admin-token'
+        );
+        unset($pair['refresh_model']);
 
-        return response()->json([
+        return response()->json(array_merge([
             'two_factor_required' => false,
             'user' => $this->authSessionService->formatAuthUser($user, $request, true),
-            'token' => $signedToken['plain_text_token'],
-            'signing_key' => $signedToken['signing_key'],
-        ]);
+        ], $pair));
     }
 }

@@ -13,6 +13,7 @@
         "laravel/socialite": "^5.23",
         "laravel/tinker": "^2.7",
         "mews/purifier": "^3.4",
+        "predis/predis": "2.2",
         "pusher/pusher-php-server": "^7.2"
     },
     "require-dev": {

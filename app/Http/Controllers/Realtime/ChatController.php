@@ -23,7 +23,8 @@ class ChatController extends Controller
 
         if (auth()->user()->email_verified_at == null) {
             return response()->json([
-                'error' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.'
+                'code' => 'EMAIL_NOT_VERIFIED',
+                'message' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.',
             ], 403);
         }
 
@@ -99,7 +100,8 @@ class ChatController extends Controller
 
         if (auth()->user()->email_verified_at == null) {
             return response()->json([
-                'error' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.'
+                'code' => 'EMAIL_NOT_VERIFIED',
+                'message' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.',
             ], 403);
         }
 
@@ -162,7 +164,8 @@ class ChatController extends Controller
 
         if (auth()->user()->email_verified_at == null) {
             return response()->json([
-                'error' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.'
+                'code' => 'EMAIL_NOT_VERIFIED',
+                'message' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.',
             ], 403);
         }
 
@@ -252,7 +255,8 @@ class ChatController extends Controller
     {
         if (auth()->user()->email_verified_at == null) {
             return response()->json([
-                'error' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.'
+                'code' => 'EMAIL_NOT_VERIFIED',
+                'message' => 'Email chưa được xác thực. Vui lòng xác thực email để sử dụng chức năng chat.',
             ], 403);
         }
 

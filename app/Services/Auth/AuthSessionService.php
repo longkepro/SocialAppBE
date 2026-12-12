@@ -76,8 +76,18 @@ class AuthSessionService
     {
         if ($exceptTokenId !== null) {
             $user->tokens()->where('id', '!=', $exceptTokenId)->delete();
+            $user->refreshTokens()
+                ->whereNull('revoked_at')
+                ->where(function ($query) use ($exceptTokenId) {
+                    $query->whereNull('access_token_id')
+                        ->orWhere('access_token_id', '!=', $exceptTokenId);
+                })
+                ->update(['revoked_at' => now()]);
         } else {
             $user->tokens()->delete();
+            $user->refreshTokens()
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
         }
 
         $this->challengeStore->revokeForUser($user->id);
@@ -111,6 +121,25 @@ class AuthSessionService
             'plain_text_token' => $newAccessToken->plainTextToken,
             'signing_key' => $signingKey,
         ];
+    }
+
+    /**
+     * Tạo cặp Access/Refresh Token kèm khóa ký phiên HMAC thông qua TokenService.
+     *
+     * @return array{token: string, access_token: string, refresh_token: string, signing_key: string, token_type: string, expires_in: int}
+     */
+    public function issueSignedTokenPair(User $user, Request $request, string $name = 'api-token'): array
+    {
+        $pair = app(\App\Services\Security\TokenService::class)->issueTokenPair(
+            $user,
+            $request->header('X-Device-Id'),
+            $request->header('X-Device-Name'),
+            $request->ip(),
+            $name
+        );
+        unset($pair['refresh_model']);
+
+        return $pair;
     }
 
     /**

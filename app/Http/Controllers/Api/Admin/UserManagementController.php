@@ -7,10 +7,14 @@ use App\Http\Resources\CommentResource;
 use App\Http\Resources\PostResource;
 use App\Http\Resources\ReportUserResource;
 use App\Http\Resources\UserResource;
+use App\Models\BannedDevice;
 use App\Models\Comment;
 use App\Models\Post;
 use App\Models\Report_user;
 use App\Models\User;
+use App\Models\UserDevice;
+use App\Services\Security\DeviceBanService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
@@ -83,11 +87,13 @@ class UserManagementController extends Controller
     /**
      * Ban (khóa) một người dùng theo thời gian.
      */
-    public function ban(Request $request, User $user)
+    public function ban(Request $request, User $user, DeviceBanService $deviceBanService)
     {
         $validated = $request->validate([
             // 'duration_days' là tùy chọn, nếu không có sẽ ban vĩnh viễn (9999 năm)
-            'duration_days' => 'nullable|integer|min:1|max:3650'
+            'duration_days' => 'nullable|integer|min:1|max:3650',
+            'ban_devices' => 'sometimes|boolean',
+            'reason' => 'nullable|string|max:500',
         ]);
 
         if ($user->role === 'superadmin') {
@@ -102,12 +108,82 @@ class UserManagementController extends Controller
             'banned_until' => $bannedUntil
         ]);
 
-        // 2. "Đá" (kick) user ra khỏi hệ thống bằng cách xóa token
+        // 2. "Đá" (kick) user ra khỏi hệ thống bằng cách xóa token & thu hồi refresh token
         $user->tokens()->delete();
+        $user->refreshTokens()->whereNull('revoked_at')->update(['revoked_at' => now()]);
+
+        $bannedDevicesCount = 0;
+        if ($request->boolean('ban_devices', false)) {
+            $deviceIds = UserDevice::where('user_id', $user->id)->pluck('device_id');
+            $durationHours = isset($validated['duration_days']) ? $validated['duration_days'] * 24 : null;
+            $reason = $validated['reason'] ?? 'Tài khoản bị khóa kèm thiết bị do vi phạm quy định.';
+            foreach ($deviceIds as $deviceId) {
+                $deviceBanService->banDevice($deviceId, $reason, 'admin_manual', $request->user()?->id, $durationHours);
+                $bannedDevicesCount++;
+            }
+        }
 
         return response()->json([
             'message' => 'Người dùng đã bị ban.',
-            'banned_until' => $bannedUntil->toDateTimeString()
+            'banned_until' => $bannedUntil->toDateTimeString(),
+            'banned_devices_count' => $bannedDevicesCount,
+        ]);
+    }
+
+    /**
+     * Lấy danh sách thiết bị đang bị khóa.
+     */
+    public function getBannedDevices(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'limit' => 'sometimes|integer|min:1|max:100',
+        ]);
+        $limit = $validated['limit'] ?? 20;
+
+        $devices = BannedDevice::orderByDesc('created_at')->paginate($limit);
+
+        return response()->json($devices);
+    }
+
+    /**
+     * Khóa một thiết bị theo device_id.
+     */
+    public function banDevice(Request $request, DeviceBanService $deviceBanService): JsonResponse
+    {
+        $validated = $request->validate([
+            'device_id' => 'required|string|max:128',
+            'reason' => 'nullable|string|max:500',
+            'duration_hours' => 'nullable|integer|min:1|max:87600',
+        ]);
+
+        $ban = $deviceBanService->banDevice(
+            $validated['device_id'],
+            $validated['reason'] ?? 'Thiết bị bị khóa bởi quản trị viên.',
+            'admin_manual',
+            $request->user()?->id,
+            $validated['duration_hours'] ?? null
+        );
+
+        return response()->json([
+            'message' => 'Thiết bị đã bị khóa.',
+            'device' => $ban,
+        ]);
+    }
+
+    /**
+     * Gỡ khóa cho một thiết bị.
+     */
+    public function unbanDevice(Request $request, DeviceBanService $deviceBanService): JsonResponse
+    {
+        $validated = $request->validate([
+            'device_id' => 'required|string|max:128',
+        ]);
+
+        $removed = $deviceBanService->unbanDevice($validated['device_id']);
+
+        return response()->json([
+            'message' => $removed ? 'Thiết bị đã được gỡ khóa.' : 'Thiết bị không nằm trong danh sách khóa.',
+            'unbanned' => $removed,
         ]);
     }
 

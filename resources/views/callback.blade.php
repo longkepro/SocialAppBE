@@ -11,6 +11,8 @@
         const data = {
             status: "{{ $status }}",
             token: "{{ $token ?? '' }}",
+            access_token: "{{ $access_token ?? $token ?? '' }}",
+            refresh_token: "{{ $refresh_token ?? '' }}",
             signing_key: "{{ $signing_key ?? '' }}",
             user: @json($user ?? null),
             challenge_token: "{{ $challenge_token ?? '' }}",

@@ -242,6 +242,13 @@ class User extends Authenticatable implements MustVerifyEmail// implements MustV
                     ->withTimestamps();
     }
 
+    /**
+     * Lấy danh sách refresh tokens của người dùng.
+     */
+    public function refreshTokens(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(RefreshToken::class);
+    }
 
 }
 

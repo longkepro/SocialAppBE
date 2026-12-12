@@ -11,16 +11,20 @@ use App\Http\Controllers\Auth\ThirdAuthenticationController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/register', [RegisteredUserController::class, 'store'])
-                ->middleware(['hmac.verify', 'guest', 'throttle:5,1,register'])
+                ->middleware(['hmac.verify', 'guest', 'adaptive.captcha', 'tb.throttle:auth,5,5'])
                 ->name('register');
 
 Route::post('/login', [AuthenticatedSessionController::class, 'store'])
-                ->middleware(['hmac.verify', 'guest'])
+                ->middleware(['hmac.verify', 'guest', 'adaptive.captcha', 'tb.throttle:auth,5,5'])
                 ->name('login');
 
 Route::post('/login/2fa-verify', [TwoFactorController::class, 'verifyLogin'])
                 ->middleware(['hmac.verify', 'guest', 'throttle:10,1,login-2fa-verify'])
                 ->name('login.2fa.verify');
+
+Route::post('/auth/refresh', [AuthenticatedSessionController::class, 'refresh'])
+                ->middleware(['hmac.verify', 'throttle:10,1'])
+                ->name('auth.refresh');
 
 Route::post('/forgot-password', [PasswordResetLinkController::class, 'store'])
                 ->middleware(['hmac.verify', 'guest', 'throttle:3,1,forgot-password'])
@@ -37,6 +41,14 @@ Route::get('/verify-email/{id}/{hash}', VerifyEmailController::class)
 Route::post('/email/verification-notification', [EmailVerificationNotificationController::class, 'store'])
                 ->middleware(['hmac.verify', 'auth:sanctum', 'throttle:6,1'])
                 ->name('verification.send');
+
+Route::post('/email/otp/send', [EmailVerificationNotificationController::class, 'sendOtp'])
+                ->middleware(['hmac.verify', 'auth:sanctum', 'throttle:6,1'])
+                ->name('verification.otp.send');
+
+Route::post('/email/otp/verify', [EmailVerificationNotificationController::class, 'verifyOtp'])
+                ->middleware(['hmac.verify', 'auth:sanctum', 'throttle:10,1'])
+                ->name('verification.otp.verify');
 
 Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])
                 ->middleware(['hmac.verify', 'auth:sanctum'])

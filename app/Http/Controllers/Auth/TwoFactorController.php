@@ -366,23 +366,21 @@ class TwoFactorController extends Controller
                             default => 'api-token',
                         };
 
-                        $signedToken = $this->authSessionService->createSignedToken($user, $tokenName);
+                        $pair = $this->authSessionService->issueSignedTokenPair($user, $request, $tokenName);
                         $freshUser = $user->fresh();
 
                         return [
                             'status' => 200,
                             'action' => 'consume',
-                            'payload' => [
+                            'payload' => array_merge([
                                 'user' => $this->authSessionService->formatAuthUser(
                                     $freshUser,
                                     $request,
                                     $provider === 'admin'
                                 ),
-                                'token' => $signedToken['plain_text_token'],
-                                'signing_key' => $signedToken['signing_key'],
                                 'used_recovery_code' => $usedRecoveryCode,
                                 'recovery_codes_remaining' => $freshUser->recoveryCodeCount(),
-                            ],
+                            ], $pair),
                         ];
                     });
 

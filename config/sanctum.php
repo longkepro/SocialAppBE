@@ -31,9 +31,9 @@ return [
     |
     */
 
-    'expiration' => env('SANCTUM_EXPIRATION_MINUTES', 10080) !== null && env('SANCTUM_EXPIRATION_MINUTES', 10080) !== ''
-        ? (int) env('SANCTUM_EXPIRATION_MINUTES', 10080)
-        : null,
+    'expiration' => (int) env('SANCTUM_ACCESS_TOKEN_TTL', env('SANCTUM_EXPIRATION_MINUTES', 15)),
+
+    'refresh_expiration_days' => (int) env('REFRESH_TOKEN_TTL_DAYS', 14),
 
     /*
     |--------------------------------------------------------------------------

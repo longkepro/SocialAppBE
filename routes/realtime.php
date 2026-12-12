@@ -8,8 +8,10 @@ use App\Http\Controllers\Realtime\NotificationController;
 use App\Models\Notification;
 
 //route chat
-Route::middleware(['hmac.verify', 'auth:sanctum'])->group(function () {
-    Route::post('/sendmessage',[ChatController::class,'sendMessage'])->name('sendmessage');
+Route::middleware(['hmac.verify', 'auth:sanctum', 'verified'])->group(function () {
+    Route::post('/sendmessage',[ChatController::class,'sendMessage'])
+        ->middleware(['adaptive.captcha', 'tb.throttle:send_message,30,60'])
+        ->name('sendmessage');
 
     Route::get('/conversations',[ChatController::class,'conversationList']);
 

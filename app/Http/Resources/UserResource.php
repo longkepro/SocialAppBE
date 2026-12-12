@@ -21,6 +21,8 @@ class UserResource extends JsonResource
             'cover_photo_url' => $this->cover_photo_url,
             'created_at' => $this->created_at,
             'banned_until' => $this->when($this->is_banned, $this->banned_until),
+            'email_verified_at' => $this->when($request->user()?->id === $this->id, $this->email_verified_at),
+            'email_verified' => $this->when($request->user()?->id === $this->id, $this->hasVerifiedEmail()),
         ];
     }
 

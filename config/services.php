@@ -51,4 +51,19 @@ return [
     'crawler' => [
         'secret' => env('CRAWLER_SECRET_TOKEN', 'socialapp_news_crawler_secret_2026'),
     ],
+
+    'captcha' => [
+        'provider' => env('CAPTCHA_PROVIDER', 'turnstile'),
+    ],
+
+    'turnstile' => [
+        'site_key' => env('TURNSTILE_SITE_KEY'),
+        'secret_key' => env('TURNSTILE_SECRET_KEY'),
+    ],
+
+    'recaptcha' => [
+        'site_key' => env('RECAPTCHA_SITE_KEY'),
+        'secret_key' => env('RECAPTCHA_SECRET_KEY'),
+        'min_score' => env('RECAPTCHA_MIN_SCORE', 0.5),
+    ],
 ];

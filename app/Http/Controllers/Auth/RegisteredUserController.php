@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Auth\AuthSessionService;
+use App\Services\Security\TokenService;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -28,7 +29,7 @@ class RegisteredUserController extends Controller
      *
      * @throws \Illuminate\Validation\ValidationException
      */
-    public function store(Request $request): jsonResponse
+    public function store(Request $request, TokenService $tokenService): jsonResponse
     {
         $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -88,12 +89,16 @@ class RegisteredUserController extends Controller
         event(new Registered($user));
 
         // Auth::login($user);
-        $signedToken = $this->authSessionService->createSignedToken($user, 'api-token');
+        $pair = $tokenService->issueTokenPair(
+            $user,
+            $request->header('X-Device-Id'),
+            $request->header('X-Device-Name'),
+            $request->ip()
+        );
+        unset($pair['refresh_model']);
 
-        return response()->json([
+        return response()->json(array_merge([
             'user' => $user,
-            'token' => $signedToken['plain_text_token'],
-            'signing_key' => $signedToken['signing_key'],
-        ]);
+        ], $pair));
     }
 }

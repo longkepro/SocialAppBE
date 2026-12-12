@@ -39,6 +39,7 @@ class Kernel extends HttpKernel
         ],
 
         'api' => [
+            \App\Http\Middleware\CheckBannedDevice::class,
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
             'throttle:api',
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
@@ -65,6 +66,9 @@ class Kernel extends HttpKernel
         'verified' => \App\Http\Middleware\EnsureEmailIsVerified::class,
         'role' => \App\Http\Middleware\CheckRole::class,
         'hmac.verify' => \App\Http\Middleware\VerifyHmacSignature::class,
+        'device.ban' => \App\Http\Middleware\CheckBannedDevice::class,
+        'tb.throttle' => \App\Http\Middleware\TokenBucketThrottle::class,
+        'adaptive.captcha' => \App\Http\Middleware\VerifyAdaptiveCaptcha::class,
     ];
 
     /**

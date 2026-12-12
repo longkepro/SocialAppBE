@@ -21,11 +21,14 @@
         <env name="APP_ENV" value="testing"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_DRIVER" value="array"/>
+        <env name="TWO_FACTOR_CHALLENGE_STORE" value="array"/>
         <!-- <env name="DB_CONNECTION" value="sqlite"/> -->
         <!-- <env name="DB_DATABASE" value=":memory:"/> -->
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <env name="HMAC_ENFORCEMENT" value="off"/>
+        <env name="HMAC_APP_SECRET" value="socialapp-v1-app-hmac-key-9f3c7e2a8b1d4065e7a9c2f4810d6b3e"/>
     </php>
 </phpunit>

@@ -46,12 +46,13 @@ class AdminAuthController extends Controller
             ]);
         }
 
-        $token = $user->createToken('admin-token')->plainTextToken;
+        $signedToken = $this->authSessionService->createSignedToken($user, 'admin-token');
 
         return response()->json([
             'two_factor_required' => false,
             'user' => $this->authSessionService->formatAuthUser($user, $request, true),
-            'token' => $token,
+            'token' => $signedToken['plain_text_token'],
+            'signing_key' => $signedToken['signing_key'],
         ]);
     }
 }

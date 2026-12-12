@@ -11,23 +11,23 @@ use App\Http\Controllers\Auth\ThirdAuthenticationController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/register', [RegisteredUserController::class, 'store'])
-                ->middleware(['guest', 'throttle:5,1,register'])
+                ->middleware(['hmac.verify', 'guest', 'throttle:5,1,register'])
                 ->name('register');
 
 Route::post('/login', [AuthenticatedSessionController::class, 'store'])
-                ->middleware('guest')
+                ->middleware(['hmac.verify', 'guest'])
                 ->name('login');
 
 Route::post('/login/2fa-verify', [TwoFactorController::class, 'verifyLogin'])
-                ->middleware(['guest', 'throttle:10,1,login-2fa-verify'])
+                ->middleware(['hmac.verify', 'guest', 'throttle:10,1,login-2fa-verify'])
                 ->name('login.2fa.verify');
 
 Route::post('/forgot-password', [PasswordResetLinkController::class, 'store'])
-                ->middleware(['guest', 'throttle:3,1,forgot-password'])
+                ->middleware(['hmac.verify', 'guest', 'throttle:3,1,forgot-password'])
                 ->name('password.email');
 
 Route::post('/reset-password', [NewPasswordController::class, 'store'])
-                ->middleware(['guest', 'throttle:5,1,reset-password'])
+                ->middleware(['hmac.verify', 'guest', 'throttle:5,1,reset-password'])
                 ->name('password.store');
 
 Route::get('/verify-email/{id}/{hash}', VerifyEmailController::class)
@@ -35,11 +35,11 @@ Route::get('/verify-email/{id}/{hash}', VerifyEmailController::class)
                 ->name('verification.verify');
 
 Route::post('/email/verification-notification', [EmailVerificationNotificationController::class, 'store'])
-                ->middleware(['auth:sanctum', 'throttle:6,1'])
+                ->middleware(['hmac.verify', 'auth:sanctum', 'throttle:6,1'])
                 ->name('verification.send');
 
 Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])
-                ->middleware('auth:sanctum')
+                ->middleware(['hmac.verify', 'auth:sanctum'])
                 ->name('logout');
 
 Route::get('/login/google/redirect', [ThirdAuthenticationController::class, 'redirectToGoogle'])

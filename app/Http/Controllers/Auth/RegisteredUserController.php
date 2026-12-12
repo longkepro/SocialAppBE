@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\Auth\AuthSessionService;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -17,6 +18,11 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 
 class RegisteredUserController extends Controller
 {
+    public function __construct(
+        private readonly AuthSessionService $authSessionService
+    ) {
+    }
+
     /**
      * Handle an incoming registration request.
      *
@@ -82,11 +88,12 @@ class RegisteredUserController extends Controller
         event(new Registered($user));
 
         // Auth::login($user);
-        $token = $user->createToken('api-token')->plainTextToken;
+        $signedToken = $this->authSessionService->createSignedToken($user, 'api-token');
 
         return response()->json([
-        'user' => $user,
-        'token' => $token,
-          ]);
+            'user' => $user,
+            'token' => $signedToken['plain_text_token'],
+            'signing_key' => $signedToken['signing_key'],
+        ]);
     }
 }

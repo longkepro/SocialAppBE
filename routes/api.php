@@ -36,7 +36,7 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::middleware(['auth:sanctum'])->get('/user', function (Request $request) {
+Route::middleware(['hmac.verify', 'auth:sanctum'])->get('/user', function (Request $request) {
     $user = $request->user();
     $user->setAttribute('two_factor_enabled', $user->hasEnabledTwoFactorAuthentication());
 
@@ -46,45 +46,49 @@ Route::middleware(['auth:sanctum'])->get('/user', function (Request $request) {
 require __DIR__.'/auth.php';
 
 // API Đăng nhập riêng cho Admin (Frontend sẽ gọi cái này ở trang /admin/login)
-Route::post('/admin/login', [AdminAuthController::class, 'store']);
+Route::post('/admin/login', [AdminAuthController::class, 'store'])->middleware('hmac.verify');
 
 // --- Route Public (Ai cũng xem được) ---
-Route::get('/posts', [PostController::class, 'index']);
-Route::get('/posts/{post}', [PostController::class, 'show'])->name('posts.show');
-//  Lấy (Get) Bình luận (Comment)cho một (a) Bài viết (Post)
-Route::get('/posts/{post}/comments', [CommentController::class, 'getForPost']);
+Route::middleware('hmac.verify')->group(function () {
+    Route::get('/posts', [PostController::class, 'index']);
+    Route::get('/posts/{post}', [PostController::class, 'show'])->name('posts.show');
+    //  Lấy (Get) Bình luận (Comment)cho một (a) Bài viết (Post)
+    Route::get('/posts/{post}/comments', [CommentController::class, 'getForPost']);
 
-// API Lấy các phản hồi của 1 bình luận
-Route::get('/comments/{comment}/replies', [CommentController::class, 'getReplies']);
+    // API Lấy các phản hồi của 1 bình luận
+    Route::get('/comments/{comment}/replies', [CommentController::class, 'getReplies']);
 
-// Lấy danh sách chuyên mục
-Route::get('/categories', [CategoryController::class, 'index']);
-Route::get('/categories/{category}', [CategoryController::class, 'show']);
+    // Lấy danh sách chuyên mục
+    Route::get('/categories', [CategoryController::class, 'index']);
+    Route::get('/categories/{category}', [CategoryController::class, 'show']);
+});
 
-// Route kích hoạt cào tin tức chủ động qua Secret Token
+// Route kích hoạt cào tin tức chủ động qua Secret Token (miễn trừ HMAC để chạy từ cron/webhook ngoài)
 Route::match(['GET', 'POST'], '/crawler/trigger', [NewsCrawlerController::class, 'trigger']);
 Route::get('/crawler/sources', [NewsCrawlerController::class, 'sources']);
 
-// Routes xem Hồ sơ (Profile) công khai
-// (Dùng 'user' làm tên tham số cho Model Binding)
-Route::get('/profiles/{user}', [ProfileController::class, 'show']);
-Route::get('/profiles/{user}/followers', [ProfileController::class, 'getFollowers']);
-Route::get('/profiles/{user}/following', [ProfileController::class, 'getFollowing']);
+Route::middleware('hmac.verify')->group(function () {
+    // Routes xem Hồ sơ (Profile) công khai
+    // (Dùng 'user' làm tên tham số cho Model Binding)
+    Route::get('/profiles/{user}', [ProfileController::class, 'show']);
+    Route::get('/profiles/{user}/followers', [ProfileController::class, 'getFollowers']);
+    Route::get('/profiles/{user}/following', [ProfileController::class, 'getFollowing']);
 
-// Search (Tìm kiếm) User (Người dùng)
-Route::get('/users/search', [ProfileController::class, 'search'])->name('users.search');
+    // Search (Tìm kiếm) User (Người dùng)
+    Route::get('/users/search', [ProfileController::class, 'search'])->name('users.search');
 
-// API (API) (Giao diện lập trình ứng dụng) Lấy (Get) Quảng cáo (Ad) (Public (Công khai))
-Route::get('/advertisements', [AdvertisementController::class, 'index']);
+    // API (API) (Giao diện lập trình ứng dụng) Lấy (Get) Quảng cáo (Ad) (Public (Công khai))
+    Route::get('/advertisements', [AdvertisementController::class, 'index']);
 
-// Lấy logo
-Route::get('/settings/logo', [SettingController::class, 'getLogo']);
-// Lấy background
-Route::get('/settings/background', [SettingController::class, 'getBackground']);
-// Lấy footer
-Route::get('/settings/footer', [SettingController::class, 'getFooter']);
+    // Lấy logo
+    Route::get('/settings/logo', [SettingController::class, 'getLogo']);
+    // Lấy background
+    Route::get('/settings/background', [SettingController::class, 'getBackground']);
+    // Lấy footer
+    Route::get('/settings/footer', [SettingController::class, 'getFooter']);
+});
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['hmac.verify', 'auth:sanctum'])->group(function () {
     // API của Post
     Route::post('/posts', [PostController::class, 'store']);
     Route::put('/posts/{post}', [PostController::class, 'update']);
@@ -137,7 +141,7 @@ Route::middleware('auth:sanctum')->group(function () {
          ->name('users.report');
 });
 
-Route::middleware(['auth:sanctum', 'role:moderator'])
+Route::middleware(['hmac.verify', 'auth:sanctum', 'role:moderator'])
     ->prefix('moderator') // Tiền tố /api/moderator
     ->name('moderator.')
     ->group(function () {
@@ -164,7 +168,7 @@ Route::middleware(['auth:sanctum', 'role:moderator'])
 
 });
 
-Route::middleware(['auth:sanctum', 'role:admin'])
+Route::middleware(['hmac.verify', 'auth:sanctum', 'role:admin'])
     ->prefix('admin') // Tiền tố /api/admin
     ->name('admin.')
     ->group(function () {
@@ -208,7 +212,7 @@ Route::middleware(['auth:sanctum', 'role:admin'])
         Route::patch('/crawler-sources/{crawler_source}/toggle', [AdminCrawlerSourceController::class, 'toggle']);
 });
 
-Route::middleware(['auth:sanctum', 'role:superadmin'])
+Route::middleware(['hmac.verify', 'auth:sanctum', 'role:superadmin'])
     ->prefix('superadmin') // Tiền tố /api/superadmin
     ->name('superadmin.')
     ->group(function () {

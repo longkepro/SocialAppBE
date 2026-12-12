@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
-use App\Models\TwoFactorChallenge;
 use App\Models\User;
+use App\Services\Auth\AuthSessionService;
 use App\Services\TwoFactor\TotpService;
+use App\Services\TwoFactor\TwoFactorChallengeStore;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -37,11 +39,12 @@ class TwoFactorAuthTest extends TestCase
             'database/migrations/2014_10_12_100000_create_password_resets_table.php',
             'database/migrations/2019_12_14_000001_create_personal_access_tokens_table.php',
             'database/migrations/2026_12_07_000001_add_two_factor_columns_to_users_table.php',
-            'database/migrations/2026_12_07_000002_create_two_factor_challenges_table.php',
+            'database/migrations/2026_12_08_000001_add_signing_key_to_personal_access_tokens_table.php',
         ] as $migrationPath) {
             $this->artisan('migrate', ['--path' => $migrationPath])->assertExitCode(0);
         }
 
+        Cache::store(config('two_factor.challenge_store'))->flush();
         $this->totp = app(TotpService::class);
     }
 
@@ -341,15 +344,28 @@ class TwoFactorAuthTest extends TestCase
                 ->assertJsonValidationErrors(['code']);
         }
 
-        // 5th invalid attempt triggers lock and 429
+        /** @var TwoFactorChallengeStore $store */
+        $store = app(TwoFactorChallengeStore::class);
+        $activeAfterFour = $store->findActive($challengeToken);
+        $this->assertNotNull($activeAfterFour);
+        $this->assertSame(4, $activeAfterFour['attempts']);
+
+        // 5th invalid attempt triggers lock, deletes challenge key, and returns 429
         $this->postJson('/api/login/2fa-verify', [
             'challenge_token' => $challengeToken,
             'code' => '000000',
         ])->assertStatus(429);
 
-        $challengeRow = TwoFactorChallenge::where('token_hash', hash('sha256', $challengeToken))->firstOrFail();
-        $this->assertSame(5, $challengeRow->attempts);
-        $this->assertNotNull($challengeRow->consumed_at);
+        $this->assertNull($store->findActive($challengeToken));
+        $cacheRepo = Cache::store(config('two_factor.challenge_store'));
+        $this->assertNull($cacheRepo->get($store->challengeKey($store->hashToken($challengeToken))));
+
+        // 6th attempt must fail as expired/missing challenge_token
+        $this->postJson('/api/login/2fa-verify', [
+            'challenge_token' => $challengeToken,
+            'code' => '000000',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['challenge_token']);
 
         // Fresh challenge expired after > 5 minutes must return 422
         $challengeToken2 = $this->postJson('/api/login', [
@@ -434,6 +450,125 @@ class TwoFactorAuthTest extends TestCase
             'password' => 'Strong@123',
         ])->assertOk()
             ->assertJsonPath('two_factor_required', false);
+    }
+
+    public function test_revoking_sessions_and_disabling_two_factor_invalidate_active_challenges_in_cache_same_second(): void
+    {
+        $baseTimestamp = 1700000010;
+        Carbon::setTestNow(Carbon::createFromTimestamp($baseTimestamp));
+
+        ['user' => $user, 'secret' => $secret] = $this->createEnabledTwoFactorUser();
+
+        // Advance 30s to next timestep, then keep clock fixed within the exact same second
+        $sameSecond = $baseTimestamp + 30;
+        Carbon::setTestNow(Carbon::createFromTimestamp($sameSecond));
+
+        $challengeA = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'Strong@123',
+        ])->assertOk()->json('challenge_token');
+
+        app(AuthSessionService::class)->revokeAllSessions($user);
+
+        // New challenge issued within the exact same second after revoke must remain valid
+        $challengeB = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'Strong@123',
+        ])->assertOk()->json('challenge_token');
+
+        $otpStep2 = $this->totp->getCode($secret, $sameSecond);
+
+        /** @var TwoFactorChallengeStore $store */
+        $store = app(TwoFactorChallengeStore::class);
+        $cacheRepo = Cache::store(config('two_factor.challenge_store'));
+
+        // Revoked challengeA fails 422 and gets purged from cache
+        $this->postJson('/api/login/2fa-verify', [
+            'challenge_token' => $challengeA,
+            'code' => $otpStep2,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['challenge_token']);
+
+        $this->assertNull($cacheRepo->get($store->challengeKey($store->hashToken($challengeA))));
+
+        // Newer challengeB issued in the same second succeeds
+        $this->postJson('/api/login/2fa-verify', [
+            'challenge_token' => $challengeB,
+            'code' => $otpStep2,
+        ])->assertOk();
+
+        // Next timestep: create challengeC, then disable 2FA -> challengeC must fail 422
+        $nextSecond = $baseTimestamp + 60;
+        Carbon::setTestNow(Carbon::createFromTimestamp($nextSecond));
+
+        $this->flushHeaders();
+        $this->app['auth']->forgetGuards();
+        $challengeC = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'Strong@123',
+        ])->assertOk()->json('challenge_token');
+
+        $activeToken = $user->createToken('manage-device')->plainTextToken;
+        $this->withToken($activeToken)
+            ->postJson('/api/2fa/disable', [
+                'current_password' => 'Strong@123',
+                'code' => $this->totp->getCode($secret, $nextSecond),
+            ])->assertOk()
+            ->assertJsonPath('enabled', false);
+
+        $this->flushHeaders();
+        $this->app['auth']->forgetGuards();
+        $this->postJson('/api/login/2fa-verify', [
+            'challenge_token' => $challengeC,
+            'code' => '000000',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['challenge_token']);
+    }
+
+    public function test_failed_attempts_do_not_extend_original_ttl_and_cache_never_uses_plaintext_token(): void
+    {
+        $issuedTimestamp = 1700000010;
+        Carbon::setTestNow(Carbon::createFromTimestamp($issuedTimestamp));
+
+        ['user' => $user] = $this->createEnabledTwoFactorUser();
+
+        $challengeToken = $this->postJson('/api/login', [
+            'email' => $user->email,
+            'password' => 'Strong@123',
+        ])->assertOk()->json('challenge_token');
+
+        /** @var TwoFactorChallengeStore $store */
+        $store = app(TwoFactorChallengeStore::class);
+        $cacheRepo = Cache::store(config('two_factor.challenge_store'));
+
+        // Raw plaintext token must never be used as cache key; SHA-256 hashed key holds metadata
+        $this->assertNull($cacheRepo->get('2fa:challenge:' . $challengeToken));
+        $storedPayload = $cacheRepo->get($store->challengeKey($store->hashToken($challengeToken)));
+        $this->assertIsArray($storedPayload);
+        $this->assertSame($issuedTimestamp + 300, $storedPayload['expires_at']);
+
+        // Advance 200s and record a failed attempt -> original expires_at must stay unchanged
+        Carbon::setTestNow(Carbon::createFromTimestamp($issuedTimestamp + 200));
+        $this->postJson('/api/login/2fa-verify', [
+            'challenge_token' => $challengeToken,
+            'code' => '000000',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['code']);
+
+        $afterFail = $store->findActive($challengeToken);
+        $this->assertNotNull($afterFail);
+        $this->assertSame(1, $afterFail['attempts']);
+        $this->assertSame($issuedTimestamp + 300, $afterFail['expires_at']);
+
+        // Advance to 5s past original 300s deadline (only 105s after wrong attempt) -> must expire
+        Carbon::setTestNow(Carbon::createFromTimestamp($issuedTimestamp + 305));
+        $this->postJson('/api/login/2fa-verify', [
+            'challenge_token' => $challengeToken,
+            'code' => '000000',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['challenge_token']);
+
+        $this->assertNull($store->findActive($challengeToken));
     }
 
     /**

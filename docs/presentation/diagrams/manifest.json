@@ -1,0 +1,68 @@
+{
+  "f1_2fa_login_seq.png": {
+    "width": 3624,
+    "height": 4444,
+    "ratio": 0.8155,
+    "file": "f1_2fa_login_seq.png"
+  },
+  "f1_hmac_flow_seq.png": {
+    "width": 3352,
+    "height": 2498,
+    "ratio": 1.3419,
+    "file": "f1_hmac_flow_seq.png"
+  },
+  "f2_deeplink_seq.png": {
+    "width": 4341,
+    "height": 4608,
+    "ratio": 0.9421,
+    "file": "f2_deeplink_seq.png"
+  },
+  "f2_moderation_activity.png": {
+    "width": 3268,
+    "height": 4135,
+    "ratio": 0.7903,
+    "file": "f2_moderation_activity.png"
+  },
+  "f2_moderation_state.png": {
+    "width": 3073,
+    "height": 1691,
+    "ratio": 1.8173,
+    "file": "f2_moderation_state.png"
+  },
+  "f2_exif_seq.png": {
+    "width": 3213,
+    "height": 3714,
+    "ratio": 0.8651,
+    "file": "f2_exif_seq.png"
+  },
+  "f3_token_rotation_seq.png": {
+    "width": 1814,
+    "height": 971,
+    "ratio": 1.8682,
+    "file": "f3_token_rotation_seq.png"
+  },
+  "f3_email_gate_seq.png": {
+    "width": 1579,
+    "height": 1156,
+    "ratio": 1.3659,
+    "file": "f3_email_gate_seq.png"
+  },
+  "f3_device_ban_seq.png": {
+    "width": 1831,
+    "height": 478,
+    "ratio": 3.8305,
+    "file": "f3_device_ban_seq.png"
+  },
+  "f3_dos_activity.png": {
+    "width": 755,
+    "height": 2268,
+    "ratio": 0.3329,
+    "file": "f3_dos_activity.png"
+  },
+  "f3_captcha_seq.png": {
+    "width": 1651,
+    "height": 769,
+    "ratio": 2.1469,
+    "file": "f3_captcha_seq.png"
+  }
+}

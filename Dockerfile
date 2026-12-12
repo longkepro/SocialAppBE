@@ -25,7 +25,14 @@ RUN docker-php-ext-configure gd --with-freetype --with-jpeg \
         gd \
         zip
 
+# Cài đặt phpredis extension phục vụ Cache/Session/2FA Challenge store phân tán
+RUN apk add --no-cache --virtual .build-deps $PHPIZE_DEPS \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && apk del .build-deps
+
 RUN php -r "if (!defined('PASSWORD_ARGON2ID')) { fwrite(STDERR, 'Missing PASSWORD_ARGON2ID support' . PHP_EOL); exit(1); }"
+RUN php -r "if (!extension_loaded('redis')) { fwrite(STDERR, 'Missing phpredis extension' . PHP_EOL); exit(1); }"
 
 # Cài đặt Composer từ image chính thức
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer

@@ -3,18 +3,23 @@
 namespace App\Services\Auth;
 
 use App\Http\Resources\UserResource;
-use App\Models\TwoFactorChallenge;
 use App\Models\User;
+use App\Services\TwoFactor\TwoFactorChallengeStore;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class AuthSessionService
 {
     public const CHALLENGE_TTL_SECONDS = 300;
     public const MAX_CHALLENGE_ATTEMPTS = 5;
+
+    public function __construct(
+        private readonly TwoFactorChallengeStore $challengeStore
+    ) {
+    }
 
     /**
      * Định dạng thông báo khóa tài khoản nhất quán từ banned_until.
@@ -65,7 +70,7 @@ class AuthSessionService
     }
 
     /**
-     * Thu hồi token Sanctum và các phiên thử thách 2FA chưa tiêu thụ của user.
+     * Thu hồi token Sanctum và vô hiệu hóa toàn bộ phiên thử thách 2FA của user trong O(1).
      */
     public function revokeAllSessions(User $user, ?int $exceptTokenId = null): void
     {
@@ -75,38 +80,36 @@ class AuthSessionService
             $user->tokens()->delete();
         }
 
-        if (Schema::hasTable('two_factor_challenges')) {
-            TwoFactorChallenge::where('user_id', $user->id)
-                ->whereNull('consumed_at')
-                ->delete();
-        }
+        $this->challengeStore->revokeForUser($user->id);
     }
 
     /**
-     * Tạo phiên thử thách 2FA ngắn hạn (5 phút, lưu SHA-256 hash trong DB).
+     * Tạo phiên thử thách 2FA ngắn hạn trong Redis/Cache (TTL 5 phút, chỉ lưu SHA-256 token_hash).
      *
      * @return array{challenge_token: string, expires_in: int}
      */
     public function createTwoFactorChallenge(User $user, string $provider = 'password', ?string $ipAddress = null): array
     {
-        TwoFactorChallenge::where('user_id', $user->id)
-            ->where('expires_at', '<', now())
-            ->delete();
+        return $this->challengeStore->create($user, $provider, $ipAddress);
+    }
 
-        $plainToken = bin2hex(random_bytes(32));
+    /**
+     * Tạo Sanctum Personal Access Token kèm khóa ký phiên HMAC 256-bit được mã hóa lưu trong DB.
+     *
+     * @return array{plain_text_token: string, signing_key: string}
+     */
+    public function createSignedToken(User $user, string $name = 'api-token'): array
+    {
+        $newAccessToken = $user->createToken($name);
+        $signingKey = bin2hex(random_bytes(32));
 
-        TwoFactorChallenge::create([
-            'user_id' => $user->id,
-            'token_hash' => hash('sha256', $plainToken),
-            'provider' => $provider,
-            'attempts' => 0,
-            'expires_at' => now()->addSeconds(self::CHALLENGE_TTL_SECONDS),
-            'ip_address' => $ipAddress,
-        ]);
+        $newAccessToken->accessToken->forceFill([
+            'signing_key_encrypted' => Crypt::encryptString($signingKey),
+        ])->save();
 
         return [
-            'challenge_token' => $plainToken,
-            'expires_in' => self::CHALLENGE_TTL_SECONDS,
+            'plain_text_token' => $newAccessToken->plainTextToken,
+            'signing_key' => $signingKey,
         ];
     }
 

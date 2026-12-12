@@ -8,7 +8,7 @@ use App\Http\Controllers\Realtime\NotificationController;
 use App\Models\Notification;
 
 //route chat
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['hmac.verify', 'auth:sanctum'])->group(function () {
     Route::post('/sendmessage',[ChatController::class,'sendMessage'])->name('sendmessage');
 
     Route::get('/conversations',[ChatController::class,'conversationList']);
@@ -27,7 +27,7 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 //route notification
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['hmac.verify', 'auth:sanctum'])->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications/mark-all-read', [NotificationController::class, 'markAllRead']);
 });

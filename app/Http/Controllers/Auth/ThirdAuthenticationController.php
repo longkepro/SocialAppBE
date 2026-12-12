@@ -84,6 +84,7 @@ class ThirdAuthenticationController extends Controller
             return response()->view('callback', [
                 'status' => 'error',
                 'token' => '',
+                'signing_key' => '',
                 'user' => null,
                 'challenge_token' => '',
                 'expires_in' => 0,
@@ -101,6 +102,7 @@ class ThirdAuthenticationController extends Controller
             return response()->view('callback', [
                 'status' => 'two_factor_required',
                 'token' => '',
+                'signing_key' => '',
                 'user' => null,
                 'challenge_token' => $challenge['challenge_token'],
                 'expires_in' => $challenge['expires_in'],
@@ -108,11 +110,12 @@ class ThirdAuthenticationController extends Controller
             ]);
         }
 
-        $token = $user->createToken($provider . '-auth')->plainTextToken;
+        $signedToken = $this->authSessionService->createSignedToken($user, $provider . '-auth');
 
         return view('callback', [
             'status' => 'success',
-            'token' => $token,
+            'token' => $signedToken['plain_text_token'],
+            'signing_key' => $signedToken['signing_key'],
             'user' => $this->authSessionService->formatAuthUser($user, $request),
             'challenge_token' => '',
             'expires_in' => 0,

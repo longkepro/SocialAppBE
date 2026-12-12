@@ -14,8 +14,8 @@ class BroadcastServiceProvider extends ServiceProvider
      */
     public function boot()
     {
-        // Thêm middleware auth:sanctum để xác thực Bearer token
-        Broadcast::routes(['middleware' => ['auth:sanctum']]);
+        // Thêm middleware hmac.verify + auth:sanctum để xác thực chữ ký và Bearer token
+        Broadcast::routes(['middleware' => ['hmac.verify', 'auth:sanctum']]);
         require base_path('routes/channels.php');
     }
 }

@@ -40,10 +40,13 @@ class AuthenticatedSessionController extends Controller
             ]);
         }
 
+        $signedToken = $this->authSessionService->createSignedToken($user, 'api-token');
+
         return response()->json([
             'two_factor_required' => false,
             'user' => $this->authSessionService->formatAuthUser($user, $request),
-            'token' => $user->createToken('api-token')->plainTextToken,
+            'token' => $signedToken['plain_text_token'],
+            'signing_key' => $signedToken['signing_key'],
         ]);
     }
 

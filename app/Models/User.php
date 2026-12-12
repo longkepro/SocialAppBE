@@ -82,14 +82,6 @@ class User extends Authenticatable implements MustVerifyEmail// implements MustV
     }
 
     /**
-     * Danh sách phiên thử thách 2FA khi đăng nhập.
-     */
-    public function twoFactorChallenges()
-    {
-        return $this->hasMany(TwoFactorChallenge::class);
-    }
-
-    /**
      * "Accessor" (Hàm truy cập) ảo: $user->is_banned
      * Tự động kiểm tra xem user có đang bị ban hay không.
      */

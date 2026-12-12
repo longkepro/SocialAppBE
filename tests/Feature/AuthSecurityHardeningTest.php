@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -34,10 +35,12 @@ class AuthSecurityHardeningTest extends TestCase
             'database/migrations/2014_10_12_100000_create_password_resets_table.php',
             'database/migrations/2019_12_14_000001_create_personal_access_tokens_table.php',
             'database/migrations/2026_12_07_000001_add_two_factor_columns_to_users_table.php',
-            'database/migrations/2026_12_07_000002_create_two_factor_challenges_table.php',
+            'database/migrations/2026_12_08_000001_add_signing_key_to_personal_access_tokens_table.php',
         ] as $migrationPath) {
             $this->artisan('migrate', ['--path' => $migrationPath])->assertExitCode(0);
         }
+
+        Cache::store(config('two_factor.challenge_store'))->flush();
     }
 
     public function test_passwords_are_hashed_with_argon2id_and_unique_salts(): void

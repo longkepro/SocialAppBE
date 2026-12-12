@@ -3,10 +3,11 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Models\TwoFactorChallenge;
 use App\Models\User;
 use App\Services\Auth\AuthSessionService;
 use App\Services\TwoFactor\TotpService;
+use App\Services\TwoFactor\TwoFactorChallengeStore;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,8 @@ class TwoFactorController extends Controller
 {
     public function __construct(
         private readonly TotpService $totpService,
-        private readonly AuthSessionService $authSessionService
+        private readonly AuthSessionService $authSessionService,
+        private readonly TwoFactorChallengeStore $challengeStore
     ) {
     }
 
@@ -80,45 +82,69 @@ class TwoFactorController extends Controller
             'code' => ['required', 'string', 'max:32'],
         ]);
 
-        /** @var User $user */
-        $user = $request->user();
+        $userId = $request->user()->id;
 
-        if ($user->hasEnabledTwoFactorAuthentication()) {
-            throw ValidationException::withMessages([
-                'code' => 'Xác thực 2 yếu tố đã được kích hoạt trước đó.',
-            ]);
+        $result = DB::transaction(function () use ($userId, $validated): array {
+            /** @var User|null $lockedUser */
+            $lockedUser = User::whereKey($userId)->lockForUpdate()->first();
+
+            if (! $lockedUser || $lockedUser->hasEnabledTwoFactorAuthentication()) {
+                return [
+                    'status' => 422,
+                    'errors' => [
+                        'code' => 'Xác thực 2 yếu tố đã được kích hoạt trước đó.',
+                    ],
+                ];
+            }
+
+            if (empty($lockedUser->two_factor_secret)) {
+                return [
+                    'status' => 422,
+                    'errors' => [
+                        'code' => 'Vui lòng khởi tạo thiết lập 2FA trước khi xác nhận.',
+                    ],
+                ];
+            }
+
+            $secret = $this->decryptSecret($lockedUser);
+            $matchedTimestep = $this->totpService->verifyCode(
+                $secret,
+                (string) $validated['code'],
+                $lockedUser->two_factor_last_timestep
+            );
+
+            if ($matchedTimestep === null) {
+                return [
+                    'status' => 422,
+                    'errors' => [
+                        'code' => 'Mã OTP không hợp lệ hoặc đã hết hạn.',
+                    ],
+                ];
+            }
+
+            $recovery = $this->totpService->generateRecoveryCodes();
+
+            $lockedUser->forceFill([
+                'two_factor_recovery_codes' => json_encode($recovery['hashed']),
+                'two_factor_confirmed_at' => now(),
+                'two_factor_last_timestep' => $matchedTimestep,
+            ])->save();
+
+            return [
+                'status' => 200,
+                'recovery_codes' => $recovery['plain'],
+            ];
+        });
+
+        if ($result['status'] !== 200) {
+            throw ValidationException::withMessages($result['errors']);
         }
 
-        if (empty($user->two_factor_secret)) {
-            throw ValidationException::withMessages([
-                'code' => 'Vui lòng khởi tạo thiết lập 2FA trước khi xác nhận.',
-            ]);
-        }
-
-        $secret = $this->decryptSecret($user);
-        $matchedTimestep = $this->totpService->verifyCode(
-            $secret,
-            (string) $validated['code'],
-            $user->two_factor_last_timestep
-        );
-
-        if ($matchedTimestep === null) {
-            throw ValidationException::withMessages([
-                'code' => 'Mã OTP không hợp lệ hoặc đã hết hạn.',
-            ]);
-        }
-
-        $recovery = $this->totpService->generateRecoveryCodes();
-
-        $user->forceFill([
-            'two_factor_recovery_codes' => json_encode($recovery['hashed']),
-            'two_factor_confirmed_at' => now(),
-            'two_factor_last_timestep' => $matchedTimestep,
-        ])->save();
+        $request->user()->refresh();
 
         return response()->json([
             'enabled' => true,
-            'recovery_codes' => $recovery['plain'],
+            'recovery_codes' => $result['recovery_codes'],
             'message' => 'Đã kích hoạt xác thực 2 yếu tố. Hãy lưu trữ các mã khôi phục này ở nơi an toàn.',
         ]);
     }
@@ -143,39 +169,51 @@ class TwoFactorController extends Controller
             'code' => ['required', 'string', 'max:32'],
         ]);
 
-        $secret = $this->decryptSecret($user);
-        $inputCode = (string) $validated['code'];
+        $userId = $user->id;
 
-        $matchedTimestep = $this->totpService->verifyCode(
-            $secret,
-            $inputCode,
-            $user->two_factor_last_timestep
-        );
+        DB::transaction(function () use ($userId, $validated): void {
+            /** @var User|null $lockedUser */
+            $lockedUser = User::whereKey($userId)->lockForUpdate()->first();
 
-        $validRecovery = false;
-        if ($matchedTimestep === null) {
-            $hashedCodes = json_decode((string) $user->two_factor_recovery_codes, true);
-            if (is_array($hashedCodes) && $this->totpService->consumeRecoveryCode($hashedCodes, $inputCode) !== null) {
-                $validRecovery = true;
+            if (! $lockedUser || ! $lockedUser->hasEnabledTwoFactorAuthentication()) {
+                throw ValidationException::withMessages([
+                    'code' => 'Tài khoản chưa bật xác thực 2 yếu tố.',
+                ]);
             }
-        }
 
-        if ($matchedTimestep === null && ! $validRecovery) {
-            throw ValidationException::withMessages([
-                'code' => 'Mã OTP hoặc mã khôi phục không đúng.',
-            ]);
-        }
+            $secret = $this->decryptSecret($lockedUser);
+            $inputCode = (string) $validated['code'];
 
-        $user->forceFill([
-            'two_factor_secret' => null,
-            'two_factor_recovery_codes' => null,
-            'two_factor_confirmed_at' => null,
-            'two_factor_last_timestep' => null,
-        ])->save();
+            $matchedTimestep = $this->totpService->verifyCode(
+                $secret,
+                $inputCode,
+                $lockedUser->two_factor_last_timestep
+            );
 
-        TwoFactorChallenge::where('user_id', $user->id)
-            ->whereNull('consumed_at')
-            ->delete();
+            $validRecovery = false;
+            if ($matchedTimestep === null) {
+                $hashedCodes = json_decode((string) $lockedUser->two_factor_recovery_codes, true);
+                if (is_array($hashedCodes) && $this->totpService->consumeRecoveryCode($hashedCodes, $inputCode) !== null) {
+                    $validRecovery = true;
+                }
+            }
+
+            if ($matchedTimestep === null && ! $validRecovery) {
+                throw ValidationException::withMessages([
+                    'code' => 'Mã OTP hoặc mã khôi phục không đúng.',
+                ]);
+            }
+
+            $lockedUser->forceFill([
+                'two_factor_secret' => null,
+                'two_factor_recovery_codes' => null,
+                'two_factor_confirmed_at' => null,
+                'two_factor_last_timestep' => null,
+            ])->save();
+        });
+
+        $user->refresh();
+        $this->challengeStore->revokeForUser($user->id);
 
         return response()->json([
             'enabled' => false,
@@ -221,97 +259,24 @@ class TwoFactorController extends Controller
             'code' => ['required', 'string', 'max:32'],
         ]);
 
-        // Trả về outcome rồi mới ném ValidationException bên ngoài transaction
-        // để không rollback lượt tăng attempts khi người dùng nhập sai mã.
-        $outcome = DB::transaction(function () use ($validated, $request) {
-            $tokenHash = hash('sha256', (string) $validated['challenge_token']);
+        $plainToken = (string) $validated['challenge_token'];
+        $inputCode = (string) $validated['code'];
 
-            /** @var TwoFactorChallenge|null $challenge */
-            $challenge = TwoFactorChallenge::where('token_hash', $tokenHash)
-                ->lockForUpdate()
-                ->first();
+        try {
+            $outcome = $this->challengeStore->withLockedChallenge(
+                $plainToken,
+                function (string $tokenHash, ?array $challenge) use ($inputCode, $request): array {
+                    if ($challenge === null) {
+                        return [
+                            'status' => 422,
+                            'errors' => [
+                                'challenge_token' => ['Phiên xác thực 2 bước đã hết hạn. Vui lòng đăng nhập lại.'],
+                            ],
+                        ];
+                    }
 
-            if (! $challenge || $challenge->consumed_at !== null || $challenge->expires_at->isPast()) {
-                return [
-                    'status' => 422,
-                    'errors' => [
-                        'challenge_token' => ['Phiên xác thực 2 bước đã hết hạn. Vui lòng đăng nhập lại.'],
-                    ],
-                ];
-            }
-
-            if ($challenge->attempts >= AuthSessionService::MAX_CHALLENGE_ATTEMPTS) {
-                $challenge->forceFill(['consumed_at' => now()])->save();
-
-                return [
-                    'status' => 429,
-                    'message' => 'Bạn đã nhập sai quá số lần quy định. Vui lòng đăng nhập lại.',
-                ];
-            }
-
-            /** @var User|null $user */
-            $user = User::whereKey($challenge->user_id)->lockForUpdate()->first();
-
-            if (! $user || ! $user->hasEnabledTwoFactorAuthentication()) {
-                $challenge->forceFill(['consumed_at' => now()])->save();
-
-                return [
-                    'status' => 422,
-                    'errors' => [
-                        'challenge_token' => ['Phiên xác thực 2 bước không hợp lệ. Vui lòng đăng nhập lại.'],
-                    ],
-                ];
-            }
-
-            if ($user->is_banned) {
-                $challenge->forceFill(['consumed_at' => now()])->save();
-                $this->authSessionService->revokeAllSessions($user);
-
-                return [
-                    'status' => 422,
-                    'errors' => [
-                        'email' => [$this->authSessionService->formatBannedMessage($user)],
-                    ],
-                ];
-            }
-
-            try {
-                $secret = Crypt::decryptString((string) $user->two_factor_secret);
-            } catch (DecryptException $e) {
-                return [
-                    'status' => 422,
-                    'errors' => [
-                        'code' => ['Không thể giải mã cấu hình xác thực 2 yếu tố.'],
-                    ],
-                ];
-            }
-
-            $inputCode = (string) $validated['code'];
-            $matchedTimestep = $this->totpService->verifyCode(
-                $secret,
-                $inputCode,
-                $user->two_factor_last_timestep
-            );
-
-            $usedRecoveryCode = false;
-
-            if ($matchedTimestep !== null) {
-                $user->forceFill([
-                    'two_factor_last_timestep' => $matchedTimestep,
-                ])->save();
-            } else {
-                $hashedCodes = json_decode((string) $user->two_factor_recovery_codes, true);
-                $remainingCodes = is_array($hashedCodes)
-                    ? $this->totpService->consumeRecoveryCode($hashedCodes, $inputCode)
-                    : null;
-
-                if ($remainingCodes === null) {
-                    $newAttempts = $challenge->attempts + 1;
-                    $challenge->attempts = $newAttempts;
-
-                    if ($newAttempts >= AuthSessionService::MAX_CHALLENGE_ATTEMPTS) {
-                        $challenge->consumed_at = now();
-                        $challenge->save();
+                    if ((int) ($challenge['attempts'] ?? 0) >= $this->challengeStore->maxAttempts()) {
+                        $this->challengeStore->consume($tokenHash);
 
                         return [
                             'status' => 429,
@@ -319,48 +284,131 @@ class TwoFactorController extends Controller
                         ];
                     }
 
-                    $challenge->save();
+                    $dbOutcome = DB::transaction(function () use ($challenge, $inputCode, $request): array {
+                        /** @var User|null $user */
+                        $user = User::whereKey((int) ($challenge['user_id'] ?? 0))
+                            ->lockForUpdate()
+                            ->first();
 
-                    return [
-                        'status' => 422,
-                        'errors' => [
-                            'code' => ['Mã xác thực không đúng.'],
-                        ],
-                    ];
+                        if (! $user || ! $user->hasEnabledTwoFactorAuthentication()) {
+                            return [
+                                'status' => 422,
+                                'action' => 'consume',
+                                'errors' => [
+                                    'challenge_token' => ['Phiên xác thực 2 bước không hợp lệ. Vui lòng đăng nhập lại.'],
+                                ],
+                            ];
+                        }
+
+                        if ($user->is_banned) {
+                            $this->authSessionService->revokeAllSessions($user);
+
+                            return [
+                                'status' => 422,
+                                'action' => 'consume',
+                                'errors' => [
+                                    'email' => [$this->authSessionService->formatBannedMessage($user)],
+                                ],
+                            ];
+                        }
+
+                        try {
+                            $secret = Crypt::decryptString((string) $user->two_factor_secret);
+                        } catch (DecryptException $e) {
+                            return [
+                                'status' => 422,
+                                'action' => 'none',
+                                'errors' => [
+                                    'code' => ['Không thể giải mã cấu hình xác thực 2 yếu tố.'],
+                                ],
+                            ];
+                        }
+
+                        $matchedTimestep = $this->totpService->verifyCode(
+                            $secret,
+                            $inputCode,
+                            $user->two_factor_last_timestep
+                        );
+
+                        $usedRecoveryCode = false;
+
+                        if ($matchedTimestep !== null) {
+                            $user->forceFill([
+                                'two_factor_last_timestep' => $matchedTimestep,
+                            ])->save();
+                        } else {
+                            $hashedCodes = json_decode((string) $user->two_factor_recovery_codes, true);
+                            $remainingCodes = is_array($hashedCodes)
+                                ? $this->totpService->consumeRecoveryCode($hashedCodes, $inputCode)
+                                : null;
+
+                            if ($remainingCodes === null) {
+                                return [
+                                    'status' => 422,
+                                    'action' => 'fail_attempt',
+                                    'errors' => [
+                                        'code' => ['Mã xác thực không đúng.'],
+                                    ],
+                                ];
+                            }
+
+                            $usedRecoveryCode = true;
+                            $user->forceFill([
+                                'two_factor_recovery_codes' => json_encode($remainingCodes),
+                            ])->save();
+                        }
+
+                        $provider = (string) ($challenge['provider'] ?? 'password');
+                        $tokenName = match ($provider) {
+                            'admin' => 'admin-token',
+                            'google' => 'google-auth',
+                            'github' => 'github-auth',
+                            default => 'api-token',
+                        };
+
+                        $signedToken = $this->authSessionService->createSignedToken($user, $tokenName);
+                        $freshUser = $user->fresh();
+
+                        return [
+                            'status' => 200,
+                            'action' => 'consume',
+                            'payload' => [
+                                'user' => $this->authSessionService->formatAuthUser(
+                                    $freshUser,
+                                    $request,
+                                    $provider === 'admin'
+                                ),
+                                'token' => $signedToken['plain_text_token'],
+                                'signing_key' => $signedToken['signing_key'],
+                                'used_recovery_code' => $usedRecoveryCode,
+                                'recovery_codes_remaining' => $freshUser->recoveryCodeCount(),
+                            ],
+                        ];
+                    });
+
+                    $action = $dbOutcome['action'] ?? 'none';
+
+                    if ($action === 'consume') {
+                        $this->challengeStore->consume($tokenHash);
+                    } elseif ($action === 'fail_attempt') {
+                        $attemptResult = $this->challengeStore->recordFailedAttempt($tokenHash, $challenge);
+
+                        if ($attemptResult['locked']) {
+                            return [
+                                'status' => 429,
+                                'message' => 'Bạn đã nhập sai quá số lần quy định. Vui lòng đăng nhập lại.',
+                            ];
+                        }
+                    }
+
+                    return $dbOutcome;
                 }
-
-                $usedRecoveryCode = true;
-                $user->forceFill([
-                    'two_factor_recovery_codes' => json_encode($remainingCodes),
-                ])->save();
-            }
-
-            $challenge->forceFill(['consumed_at' => now()])->save();
-
-            $tokenName = match ($challenge->provider) {
-                'admin' => 'admin-token',
-                'google' => 'google-auth',
-                'github' => 'github-auth',
-                default => 'api-token',
-            };
-
-            $token = $user->createToken($tokenName)->plainTextToken;
-            $freshUser = $user->fresh();
-
-            return [
-                'status' => 200,
-                'payload' => [
-                    'user' => $this->authSessionService->formatAuthUser(
-                        $freshUser,
-                        $request,
-                        $challenge->provider === 'admin'
-                    ),
-                    'token' => $token,
-                    'used_recovery_code' => $usedRecoveryCode,
-                    'recovery_codes_remaining' => $freshUser->recoveryCodeCount(),
-                ],
-            ];
-        });
+            );
+        } catch (LockTimeoutException $e) {
+            return response()->json([
+                'message' => 'Yêu cầu xác thực đang được xử lý. Vui lòng thử lại sau giây lát.',
+            ], 429);
+        }
 
         if ($outcome['status'] === 422) {
             throw ValidationException::withMessages($outcome['errors']);

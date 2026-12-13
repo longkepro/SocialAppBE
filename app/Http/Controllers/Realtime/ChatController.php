@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Models\User;
 use App\Models\Message;
 use App\Events\MessageSent;
+use App\Events\MessagesRead;
 use App\Events\ConversationChange;
 use App\Models\Conversation;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +71,9 @@ class ChatController extends Controller
                 'last_read_message_id' => (int) $conv->user_one_id === (int) $userId
                     ? $conv->last_read_message_id_one
                     : $conv->last_read_message_id_two,
+                'peer_last_read_message_id' => (int) $conv->user_one_id === (int) $userId
+                    ? $conv->last_read_message_id_two
+                    : $conv->last_read_message_id_one,
             ];
         });
 
@@ -135,8 +139,23 @@ class ChatController extends Controller
 
         // Chỉ cập nhật trạng thái đã đọc khi xem trang mới nhất (page 1)
         $lastMessage = $messages->last();
+        $conversation = null;
         if ($page === 1 && $lastMessage) {
-            $this->markConversationAsRead((int) $receiverId, (int) $lastMessage->id);
+            $conversation = $this->markConversationAsRead((int) $receiverId, (int) $lastMessage->id);
+        } elseif ($page === 1) {
+            [$userOne, $userTwo] = (int) $userId < (int) $receiverId
+                ? [(int) $userId, (int) $receiverId]
+                : [(int) $receiverId, (int) $userId];
+            $conversation = Conversation::where('user_one_id', $userOne)
+                ->where('user_two_id', $userTwo)
+                ->first();
+        }
+
+        $peerLastReadId = null;
+        if ($conversation) {
+            $peerLastReadId = (int) $conversation->user_one_id === (int) $userId
+                ? $conversation->last_read_message_id_two
+                : $conversation->last_read_message_id_one;
         }
 
         return response()->json([
@@ -147,6 +166,7 @@ class ChatController extends Controller
                 'total'        => $total,
                 'last_page'    => $lastPage,
                 'has_more'     => $page < $lastPage,
+                'peer_last_read_message_id' => $peerLastReadId,
             ],
         ]);
     }
@@ -322,6 +342,21 @@ class ChatController extends Controller
         if ($currentLastReadId === null || $lastReadMessageId > (int) $currentLastReadId) {
             $conversation->{$column} = $lastReadMessageId;
             $conversation->save();
+
+            try {
+                broadcast(new MessagesRead(
+                    (int) $conversation->id,
+                    $userId,
+                    $otherUserId,
+                    $lastReadMessageId
+                ));
+            } catch (\Throwable $broadcastException) {
+                Log::warning('MessagesRead broadcast failed', [
+                    'conversation_id' => $conversation->id,
+                    'reader_id' => $userId,
+                    'error' => $broadcastException->getMessage(),
+                ]);
+            }
         }
 
         return $conversation;

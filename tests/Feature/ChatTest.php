@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Events\ConversationChange;
 use App\Events\MessageSent;
+use App\Events\MessagesRead;
 use App\Events\UserTyping;
 use App\Models\Conversation;
 use App\Models\Message;
@@ -299,6 +300,58 @@ class ChatTest extends TestCase
         $conversation->refresh();
         $this->assertSame($m2->id, (int) $conversation->last_read_message_id_two);
         $this->assertSame($m3->id, (int) $conversation->last_message_id);
+    }
+
+    public function test_mark_read_dispatches_messages_read_and_exposes_peer_last_read_message_id(): void
+    {
+        $userA = User::factory()->create();
+        $userB = User::factory()->create();
+
+        $m1 = Message::create([
+            'sender_id' => $userA->id,
+            'receiver_id' => $userB->id,
+            'content' => 'Tin 1',
+            'created_at' => now()->addSeconds(1),
+        ]);
+        $m2 = Message::create([
+            'sender_id' => $userA->id,
+            'receiver_id' => $userB->id,
+            'content' => 'Tin 2',
+            'created_at' => now()->addSeconds(2),
+        ]);
+
+        $conversation = Conversation::create([
+            'user_one_id' => min($userA->id, $userB->id),
+            'user_two_id' => max($userA->id, $userB->id),
+            'last_message_id' => $m2->id,
+            'last_read_message_id_one' => null,
+            'last_read_message_id_two' => null,
+        ]);
+
+        Event::fake([MessagesRead::class]);
+
+        Sanctum::actingAs($userB);
+        $this->postJson('/realtime/updateReadMessageForReceiver', [
+            'senderId' => $userA->id,
+            'lastMessageId' => $m2->id,
+        ])->assertOk()
+          ->assertJsonPath('last_read_message_id', $m2->id);
+
+        Event::assertDispatched(MessagesRead::class, function (MessagesRead $event) use ($conversation, $userA, $userB, $m2) {
+            return $event->conversationId === (int) $conversation->id
+                && $event->readerId === $userB->id
+                && $event->receiverId === $userA->id
+                && $event->lastReadMessageId === $m2->id;
+        });
+
+        Sanctum::actingAs($userA);
+        $this->getJson('/realtime/conversations')
+            ->assertOk()
+            ->assertJsonPath('data.0.peer_last_read_message_id', $m2->id);
+
+        $this->getJson('/realtime/messages/' . $userB->id)
+            ->assertOk()
+            ->assertJsonPath('meta.peer_last_read_message_id', $m2->id);
     }
 
     public function test_conversation_list_returns_paginated_conversations(): void

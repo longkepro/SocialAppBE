@@ -37,10 +37,9 @@ class NotificationController extends Controller
     //đánh dâu tất cả đã đọc
     public function markAllRead()
     {
-        //xếp job vào queue
-        MarkAllNotificationsRead::dispatch(auth()->id())->onQueue('mark-read');
+        MarkAllNotificationsRead::dispatchSync(auth()->id());
 
-        return response()->json(['status' => 'queued']);
+        return response()->json(['status' => 'ok']);
     }
 
 }

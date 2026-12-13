@@ -86,6 +86,8 @@ Route::middleware('hmac.verify')->group(function () {
     Route::get('/settings/background', [SettingController::class, 'getBackground']);
     // Lấy footer
     Route::get('/settings/footer', [SettingController::class, 'getFooter']);
+    // Cấu hình realtime công khai (Pusher app_key & cluster, không lộ secret)
+    Route::get('/settings/realtime', [SettingController::class, 'getRealtime']);
 });
 
 Route::middleware(['hmac.verify', 'auth:sanctum'])->group(function () {

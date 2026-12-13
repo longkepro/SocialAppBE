@@ -42,4 +42,22 @@ class SettingController extends Controller
             'socials'     => json_decode($configs['footer_socials'] ?? '[]'),
         ]);
     }
+
+    /**
+     * Trả cấu hình realtime công khai cho client (chỉ app_key & cluster, không lộ app_id/secret).
+     */
+    public function getRealtime()
+    {
+        $driver = strtolower(trim((string) config('broadcasting.default', 'log')));
+        $appKey = trim((string) config('broadcasting.connections.pusher.key', ''));
+        $cluster = trim((string) config('broadcasting.connections.pusher.options.cluster', 'mt1'));
+        $enabled = ($driver === 'pusher' && $appKey !== '');
+
+        return response()->json([
+            'enabled' => $enabled,
+            'driver' => $driver,
+            'app_key' => $enabled ? $appKey : null,
+            'cluster' => $enabled ? ($cluster !== '' ? $cluster : 'mt1') : null,
+        ]);
+    }
 }

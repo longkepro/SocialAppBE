@@ -14,6 +14,8 @@ use Illuminate\Validation\ValidationException;
 use Mews\Purifier\Facades\Purifier; // Dùng để chống XSS
 use Illuminate\Database\Eloquent\Builder; // Dùng để type-hint $query
 use App\Models\User;
+use App\Events\PendingPostQueued;
+use App\Events\PendingPostResolved;
 use App\Events\PostCreatedNotification;
 use Illuminate\Support\Facades\Log;
 use App\Jobs\StoreUserPostNotification;
@@ -230,6 +232,15 @@ class PostController extends Controller
         $post->load('voters');
 
         if ($moderation->isPendingReview()) {
+            try {
+                event(new PendingPostQueued($post, 'CREATE', $moderation->reason));
+            } catch (\Throwable $e) {
+                Log::warning('Failed to broadcast PendingPostQueued on store', [
+                    'post_id' => $post->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
             return (new PostResource($post))
                 ->additional(['message' => $moderation->reason ?: 'Bài viết đã được tiếp nhận và đang chờ kiểm duyệt.'])
                 ->response()
@@ -331,6 +342,8 @@ class PostController extends Controller
             ]);
         }
 
+        $wasPending = $post->status === 'pending_review';
+
         $post->update([
             'title' => $validated['title'],
             'content_html' => $moderation->sanitizedHtml,
@@ -348,10 +361,30 @@ class PostController extends Controller
         }
 
         if ($moderation->isPendingReview()) {
+            try {
+                event(new PendingPostQueued($post, 'UPDATE', $moderation->reason));
+            } catch (\Throwable $e) {
+                Log::warning('Failed to broadcast PendingPostQueued on update', [
+                    'post_id' => $post->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
             return (new PostResource($post))
                 ->additional(['message' => $moderation->reason ?: 'Bản cập nhật đang chờ kiểm duyệt trước khi hiển thị công khai.'])
                 ->response()
                 ->setStatusCode(202);
+        }
+
+        if ($wasPending && $moderation->isPublished()) {
+            try {
+                event(new PendingPostResolved($post->id, $post->title, 'published_on_edit', 'published', Auth::user()));
+            } catch (\Throwable $e) {
+                Log::warning('Failed to broadcast PendingPostResolved on update', [
+                    'post_id' => $post->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         return new PostResource($post);
@@ -385,10 +418,24 @@ class PostController extends Controller
             $message = 'Bài viết đã được xóa bởi tác giả.';
         }
 
+        $wasPending = $post->status === 'pending_review';
+
         // 3. Cập nhật status
         $post->update([
             'status' => $newStatus
         ]);
+
+        if ($wasPending) {
+            try {
+                $action = $newStatus === 'removed_by_mod' ? 'rejected' : 'deleted_by_author';
+                event(new PendingPostResolved($post->id, $post->title, $action, $newStatus, $user));
+            } catch (\Throwable $e) {
+                Log::warning('Failed to broadcast PendingPostResolved on destroy', [
+                    'post_id' => $post->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
 
         return response()->json(['message' => $message], 200);
     }

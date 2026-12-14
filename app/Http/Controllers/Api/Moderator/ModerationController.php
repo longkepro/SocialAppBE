@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Moderator;
 
+use App\Events\PendingPostResolved;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\CommentResource;
 use App\Http\Resources\PostResource;
@@ -15,6 +16,7 @@ use App\Models\Report_post;
 use App\Models\Report_user;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 // ĐỔI TÊN CLASS: Từ ReportController -> ModerationController
 class ModerationController extends Controller
@@ -250,6 +252,15 @@ class ModerationController extends Controller
 
         $post->update(['status' => 'published']);
         $post->load(['user', 'category']);
+
+        try {
+            event(new PendingPostResolved($post->id, $post->title, 'approved', 'published', Auth::user()));
+        } catch (\Throwable $e) {
+            Log::warning('Failed to broadcast PendingPostResolved on approve', [
+                'post_id' => $post->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
 
         return response()->json([
             'message' => 'Đã duyệt công khai bài viết.',

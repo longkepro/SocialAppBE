@@ -32,19 +32,23 @@ Broadcast::channel('comment.{postId}', function ($user, $postId) {
 });
 
 Broadcast::channel('reports.post', function ($user) {
-    return true;
+    return in_array($user->role, ['moderator', 'admin', 'superadmin'], true);
 });
 
 Broadcast::channel('reports.comment', function ($user) {
-    return true;
+    return in_array($user->role, ['moderator', 'admin', 'superadmin'], true);
 });
 
 Broadcast::channel('reports.user', function ($user) {
     return $user->role === 'admin' || $user->role === 'superadmin';
 });
 
+Broadcast::channel('moderation.pending-posts', function ($user) {
+    return in_array($user->role, ['moderator', 'admin', 'superadmin'], true);
+});
+
 Broadcast::channel('online', function ($user) {
-    if (auth()->check()) {
+    if ($user !== null) {
         //Mảng trả về ở đây sẽ là dữ liệu mà Frontend của người khác nhận được trong sự kiện 'joining' và 'here'.
         return [
             'id' => $user->id,

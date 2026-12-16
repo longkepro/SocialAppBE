@@ -12,6 +12,7 @@ use App\Events\ConversationChange;
 use App\Models\Conversation;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class ChatController extends Controller
 {
@@ -61,12 +62,17 @@ class ChatController extends Controller
                     'avatar' => $otherUser->avatar
                 ],
                 'last_message' => $conv->lastMessage ? [
-                    'id'          => $conv->lastMessage->id,
-                    'sender_id'   => $conv->lastMessage->sender_id,
-                    'receiver_id' => $conv->lastMessage->receiver_id,
-                    'content'     => $conv->lastMessage->content,
-                    'image_url'   => $conv->lastMessage->image_url,
-                    'created_at'  => $conv->lastMessage->created_at,
+                    'id'                  => $conv->lastMessage->id,
+                    'sender_id'           => $conv->lastMessage->sender_id,
+                    'receiver_id'         => $conv->lastMessage->receiver_id,
+                    'content'             => $conv->lastMessage->content,
+                    'image_url'           => $conv->lastMessage->image_url,
+                    'e2ee_version'        => (int) ($conv->lastMessage->e2ee_version ?? 0),
+                    'sender_device_id'    => $conv->lastMessage->sender_device_id !== null ? (int) $conv->lastMessage->sender_device_id : null,
+                    'receiver_device_id'  => $conv->lastMessage->receiver_device_id !== null ? (int) $conv->lastMessage->receiver_device_id : null,
+                    'signal_message_type' => $conv->lastMessage->signal_message_type !== null ? (int) $conv->lastMessage->signal_message_type : null,
+                    'e2ee_aad'            => $conv->lastMessage->e2ee_aad,
+                    'created_at'          => $conv->lastMessage->created_at,
                 ] : null,
                 'last_read_message_id' => (int) $conv->user_one_id === (int) $userId
                     ? $conv->last_read_message_id_one
@@ -178,8 +184,13 @@ class ChatController extends Controller
     {
         $request->validate([
             'receiver_id' => 'required|integer|exists:users,id|not_in:' . auth()->id(),
-            'content' => 'required_without:image_url|nullable|string',
+            'content' => 'required_without:image_url|required_if:e2ee_version,1|nullable|string',
             'image_url' => 'required_without:content|nullable|string',
+            'e2ee_version' => 'nullable|integer|in:0,1',
+            'sender_device_id' => 'required_if:e2ee_version,1|nullable|integer|min:1',
+            'receiver_device_id' => 'required_if:e2ee_version,1|nullable|integer|min:1',
+            'signal_message_type' => 'required_if:e2ee_version,1|nullable|integer|in:2,3',
+            'e2ee_aad' => 'required_if:e2ee_version,1|nullable|string|max:255',
         ]);
 
         if (auth()->user()->email_verified_at == null) {
@@ -192,15 +203,27 @@ class ChatController extends Controller
         try {
             $sender = auth()->user();
             $receiver = User::findOrFail($request->receiver_id);
+            $e2eeVersion = (int) $request->input('e2ee_version', 0);
+            $isE2ee = $e2eeVersion === 1;
 
-            [$message, $conversation] = DB::transaction(function () use ($request, $sender) {
-                $message = Message::create([
+            [$message, $conversation] = DB::transaction(function () use ($request, $sender, $e2eeVersion, $isE2ee) {
+                $attributes = [
                     'sender_id' => $sender->id,
                     'receiver_id' => $request->receiver_id,
                     'content' => $request->input('content'),
                     'image_url' => $request->input('image_url'),
                     'created_at' => now(),
-                ]);
+                ];
+
+                if ($isE2ee || Schema::hasColumn('messages', 'e2ee_version')) {
+                    $attributes['e2ee_version'] = $e2eeVersion;
+                    $attributes['sender_device_id'] = $isE2ee ? (int) $request->input('sender_device_id') : null;
+                    $attributes['receiver_device_id'] = $isE2ee ? (int) $request->input('receiver_device_id') : null;
+                    $attributes['signal_message_type'] = $isE2ee ? (int) $request->input('signal_message_type') : null;
+                    $attributes['e2ee_aad'] = $isE2ee ? (string) $request->input('e2ee_aad') : null;
+                }
+
+                $message = Message::create($attributes);
 
                 $conversation = $this->updateOrCreateConversation(
                     (int) $request->receiver_id,
@@ -218,15 +241,29 @@ class ChatController extends Controller
                 $receiverLastReadId = $conversation->last_read_message_id_one;
             }
 
+            $fetchRequired = $isE2ee && strlen((string) $message->content) > 7500;
+            $broadcastContent = $fetchRequired ? null : $message->content;
+            $broadcastE2eeVersion = (int) ($message->e2ee_version ?? 0);
+            $broadcastSenderDeviceId = $message->sender_device_id;
+            $broadcastReceiverDeviceId = $message->receiver_device_id;
+            $broadcastSignalMessageType = $message->signal_message_type;
+            $broadcastE2eeAad = $message->e2ee_aad;
+
             try {
                 broadcast(new MessageSent(
                     $sender->id,
                     $sender->name,
                     $message->receiver_id,
-                    $message->content,
+                    $broadcastContent,
                     $message->id,
                     $message->image_url,
-                    $message->created_at
+                    $message->created_at,
+                    $broadcastE2eeVersion,
+                    $broadcastSenderDeviceId,
+                    $broadcastReceiverDeviceId,
+                    $broadcastSignalMessageType,
+                    $broadcastE2eeAad,
+                    $fetchRequired
                 ));
 
                 broadcast(new ConversationChange(
@@ -237,8 +274,14 @@ class ChatController extends Controller
                     $receiver->id,
                     $receiver->id,
                     $message->id,
-                    $message->content,
-                    $receiverLastReadId
+                    $broadcastContent,
+                    $receiverLastReadId,
+                    $broadcastE2eeVersion,
+                    $broadcastSenderDeviceId,
+                    $broadcastReceiverDeviceId,
+                    $broadcastSignalMessageType,
+                    $broadcastE2eeAad,
+                    $fetchRequired
                 ));
 
                 broadcast(new ConversationChange(
@@ -249,8 +292,14 @@ class ChatController extends Controller
                     $receiver->id,
                     $sender->id,
                     $message->id,
-                    $message->content,
-                    $senderLastReadId
+                    $broadcastContent,
+                    $senderLastReadId,
+                    $broadcastE2eeVersion,
+                    $broadcastSenderDeviceId,
+                    $broadcastReceiverDeviceId,
+                    $broadcastSignalMessageType,
+                    $broadcastE2eeAad,
+                    $fetchRequired
                 ));
             } catch (\Throwable $broadcastException) {
                 Log::error('Chat broadcast failed', [

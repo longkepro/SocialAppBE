@@ -4,11 +4,17 @@ use App\Http\Controllers\Realtime\TypingController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Realtime\ChatController;
+use App\Http\Controllers\Realtime\E2eeKeyController;
 use App\Http\Controllers\Realtime\NotificationController;
 use App\Models\Notification;
 
 //route chat
 Route::middleware(['hmac.verify', 'auth:sanctum', 'verified'])->group(function () {
+    Route::put('/e2ee/keys', [E2eeKeyController::class, 'registerBundle']);
+    Route::post('/e2ee/prekeys', [E2eeKeyController::class, 'replenishPreKeys']);
+    Route::get('/e2ee/prekeys/count', [E2eeKeyController::class, 'preKeyCount']);
+    Route::get('/e2ee/keys/{userId}', [E2eeKeyController::class, 'fetchPreKeyBundle']);
+
     Route::post('/sendmessage',[ChatController::class,'sendMessage'])
         ->middleware(['adaptive.captcha', 'tb.throttle:send_message,30,60'])
         ->name('sendmessage');

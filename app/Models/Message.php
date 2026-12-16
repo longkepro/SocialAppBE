@@ -14,7 +14,20 @@ class Message extends Model
         'receiver_id',
         'content',
         'image_url',
+        'e2ee_version',
+        'sender_device_id',
+        'receiver_device_id',
+        'signal_message_type',
+        'e2ee_aad',
         'created_at'
+    ];
+
+    protected $casts = [
+        'e2ee_version' => 'integer',
+        'sender_device_id' => 'integer',
+        'receiver_device_id' => 'integer',
+        'signal_message_type' => 'integer',
+        'e2ee_aad' => 'string',
     ];
 
     public $timestamps = false;

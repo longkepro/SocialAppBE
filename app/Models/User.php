@@ -60,6 +60,14 @@ class User extends Authenticatable implements MustVerifyEmail// implements MustV
     ];
 
     /**
+     * Gửi mã OTP 6 chữ số thay cho email link xác thực mặc định của Laravel.
+     */
+    public function sendEmailVerificationNotification(): void
+    {
+        app(\App\Services\Security\EmailOtpService::class)->sendOtp($this);
+    }
+
+    /**
      * Kiểm tra tài khoản đã kích hoạt hoàn chỉnh 2FA (có secret và đã confirm OTP) hay chưa.
      */
     public function hasEnabledTwoFactorAuthentication(): bool

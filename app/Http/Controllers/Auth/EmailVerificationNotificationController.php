@@ -12,17 +12,27 @@ use Illuminate\Http\Request;
 class EmailVerificationNotificationController extends Controller
 {
     /**
-     * Send a new email verification notification.
+     * Send a new email verification notification (6-digit OTP).
      */
     public function store(Request $request): JsonResponse|RedirectResponse
     {
         if ($request->user()->hasVerifiedEmail()) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'status' => 'already-verified',
+                    'message' => 'Email đã được xác minh trước đó.',
+                ]);
+            }
+
             return redirect()->intended(RouteServiceProvider::HOME);
         }
 
         $request->user()->sendEmailVerificationNotification();
 
-        return response()->json(['status' => 'verification-link-sent']);
+        return response()->json([
+            'status' => 'otp-sent',
+            'message' => 'Đã gửi mã xác thực OTP đến email của bạn.',
+        ]);
     }
 
     /**
